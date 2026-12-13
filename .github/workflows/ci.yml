@@ -2,30 +2,85 @@ name: CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [main]
   pull_request:
-    branches: [ main ]
+    branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
   validate:
-    name: Lint & Build Validation
+    name: Lint, Build & Lighthouse CI
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      VITE_FIREBASE_API_KEY: AIzaSyA00000000000000000000000000000000
+      VITE_FIREBASE_AUTH_DOMAIN: localhost
+      VITE_FIREBASE_PROJECT_ID: civicconnect-ci
+      VITE_FIREBASE_STORAGE_BUCKET: civicconnect-ci.appspot.com
+      VITE_FIREBASE_MESSAGING_SENDER_ID: "000000000000"
+      VITE_FIREBASE_APP_ID: "1:000000000000:web:0000000000000000000000"
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
-          node-version: 20
-          cache: 'npm'
+          node-version: 22.19.0
+          cache: npm
 
       - name: Install dependencies
-        run: npm ci
+        run: npm install --no-audit --no-fund
 
       - name: Run lint
         run: npm run lint
 
-      - name: Run build
+      - name: Run tests
+        run: npm test -- --pool=forks --poolOptions.forks.maxForks=2
+
+      - name: Build application
         run: npm run build
+
+      - name: Report bundle size
+        run: npm run report:bundle-size
+
+      - name: Verify PWA
+        run: node scripts/verify-pwa.mjs
+
+      - name: Run Lighthouse CI
+        run: npx lhci autorun
+
+  security-rules:
+    name: Firebase Security Rules Matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.19.0
+          cache: npm
+
+      - name: Setup Java for Firebase Emulators
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Cache Firebase Emulator Binaries
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/firebase/emulators
+          key: ${{ runner.os }}-firebase-emulators-${{ hashFiles('firebase.json') }}
+          restore-keys: |
+            ${{ runner.os }}-firebase-emulators-
+
+      - name: Run Multi-Principal Security Rules Suite
+        run: npm run test:security
+        env:
+          DEBUG_EMULATOR: true

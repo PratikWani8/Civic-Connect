@@ -19,7 +19,8 @@ vi.mock('react', async original => ({
   useEffect(effect) { if (!runtime.current.mounted) runtime.current.effects.push(effect) },
 }))
 vi.mock('react-router-dom', () => ({ useParams: () => ({ id: 'legacy' }), useNavigate: () => vi.fn() }))
-vi.mock('@/firebase/services', () => ({ db: {} }))
+vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { uid: 'admin-1' } }) }))
+vi.mock('@/firebase/services', () => ({ db: {}, auth: { currentUser: { uid: 'admin-1' } } }))
 vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: vi.fn() } }))
 vi.mock('firebase/firestore', () => ({
   doc: (_db, ...parts) => parts.join('/'),
@@ -36,7 +37,19 @@ vi.mock('firebase/firestore', () => ({
   getDoc: async () => ({ exists: () => false }),
   serverTimestamp: vi.fn(), collection: vi.fn(), addDoc: vi.fn(),
 }))
+vi.mock('@/contexts/LanguageContext', () => ({
+  useLanguage: () => ({
+    language: 'en',
+    setLanguage: vi.fn(),
+    t: (key) => {
+      const translations = {
+        retryTicketId: 'Retry ticket ID',
+      }
 
+      return translations[key] ?? key
+    },
+  }),
+}))
 const flush = () => new Promise(resolve => setImmediate(resolve))
 function mount() {
   const instance = { cursor: 0, values: [], effects: [], mounted: false }
