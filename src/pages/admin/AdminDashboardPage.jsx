@@ -1,9 +1,15 @@
 import { useState, useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Flag, Shield, BarChart3, Users, Clock, ArrowRight } from 'lucide-react'
+import { Flag, Shield, BarChart3, Users, Clock, ArrowRight, AlertTriangle, RefreshCw } from 'lucide-react'
 import { collection, query, orderBy, onSnapshot } from 'firebase/firestore'
 import { db } from '@/firebase/services'
 import { getDisplayId } from '@/firebase/complaintId'
+import {
+  computeSlaStatus,
+  evaluateAndEscalateComplaints,
+  TIER_LABEL,
+  TIER_RANK,
+} from '@/firebase/slaEscalation'
 import { PageHeader } from '@/components/common/PageHeader'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -17,9 +23,28 @@ const statusVariant = {
   Reopened: 'warning',
 }
 
+const tierBadgeVariant = {
+  L3: 'destructive',
+  L2: 'destructive',
+  L1: 'warning',
+  L0: 'secondary',
+}
+
+function formatDuration(ms) {
+  const totalMinutes = Math.max(1, Math.floor(ms / (60 * 1000)))
+  const hours = Math.floor(totalMinutes / 60)
+  const minutes = totalMinutes % 60
+  if (hours >= 24) {
+    const days = Math.floor(hours / 24)
+    return `${days}d ${hours % 24}h`
+  }
+  return hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`
+}
+
 export function AdminDashboardPage() {
   const [complaints, setComplaints] = useState([])
   const [loading, setLoading] = useState(true)
+  const [evaluating, setEvaluating] = useState(false)
   const navigate = useNavigate()
 
   useEffect(() => {
@@ -51,6 +76,29 @@ export function AdminDashboardPage() {
     }
     return { total, pending, inProgress, resolved, activeCitizens: uniqueUsers.size }
   }, [complaints])
+
+  const escalationQueue = useMemo(() => {
+    const now = Date.now()
+    return complaints
+      .map((c) => ({ ...c, sla: computeSlaStatus(c, now) }))
+      .filter((c) => c.sla.isBreached || c.sla.isAtRisk)
+      .sort((a, b) => {
+        const rankDiff = TIER_RANK[b.sla.effectiveTier] - TIER_RANK[a.sla.effectiveTier]
+        if (rankDiff !== 0) return rankDiff
+        return b.sla.overdueMs - a.sla.overdueMs
+      })
+  }, [complaints])
+
+  const handleRunSlaEvaluation = async () => {
+    setEvaluating(true)
+    try {
+      await evaluateAndEscalateComplaints(Date.now(), 'admin-dashboard')
+    } catch (err) {
+      console.error('Failed to evaluate SLA escalations:', err)
+    } finally {
+      setEvaluating(false)
+    }
+  }
 
   const recentReports = complaints.slice(0, 5)
 
@@ -87,6 +135,70 @@ export function AdminDashboardPage() {
           </Card>
         ))}
       </div>
+
+      <Card className="mb-6">
+        <CardHeader className="flex flex-row items-center justify-between space-y-0">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-5 w-5 text-red-600" />
+            <CardTitle>SLA Breach &amp; Escalation Risk Queue</CardTitle>
+            <Badge variant="destructive">{escalationQueue.length}</Badge>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            className="gap-2"
+            disabled={evaluating || loading}
+            onClick={handleRunSlaEvaluation}
+          >
+            <RefreshCw className={`h-4 w-4 ${evaluating ? 'animate-spin' : ''}`} />
+            {evaluating ? 'Evaluating...' : 'Evaluate SLA'}
+          </Button>
+        </CardHeader>
+        <CardContent>
+          {loading ? (
+            <div className="flex items-center justify-center py-8">
+              <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary-600 border-t-transparent" />
+            </div>
+          ) : escalationQueue.length === 0 ? (
+            <p className="text-sm text-gray-500 dark:text-gray-400 py-4 text-center">
+              All active complaints are within SLA thresholds.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {escalationQueue.slice(0, 6).map((item) => (
+                <div
+                  key={item.id}
+                  onClick={() => navigate(`/admin/reports/${item.id}`)}
+                  className="flex items-center justify-between p-3 rounded-lg border border-red-100 dark:border-red-900/40 bg-red-50/30 dark:bg-red-950/10 hover:bg-red-50/70 cursor-pointer transition-colors"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-mono text-gray-500">{getDisplayId(item)}</span>
+                      <Badge variant="outline" className="text-[11px]">
+                        {item.severity || 'Medium'}
+                      </Badge>
+                    </div>
+                    <p className="text-sm font-medium text-gray-900 dark:text-white truncate mt-1">
+                      {item.title}
+                    </p>
+                    <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                      {item.sla.isBreached
+                        ? `Breached by ${formatDuration(item.sla.overdueMs)}`
+                        : `At risk · ${formatDuration(item.sla.remainingMs)} remaining`}
+                    </p>
+                  </div>
+                  <Badge
+                    variant={tierBadgeVariant[item.sla.effectiveTier] || 'warning'}
+                    className="shrink-0 ml-3"
+                  >
+                    {TIER_LABEL[item.sla.effectiveTier]}
+                  </Badge>
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>
