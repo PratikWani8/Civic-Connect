@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { motion, useReducedMotion } from 'framer-motion'
 import {
@@ -34,11 +35,12 @@ const steps = [
 ]
 
 export function HomePage() {
+  const [scrollContainer, setScrollContainer] = useState(null)
   const { user } = useAuth()
   const shouldReduceMotion = useReducedMotion()
 
   return (
-    <div className="min-h-screen bg-white dark:bg-gray-950">
+    <div ref={setScrollContainer} className="accessibility-viewport bg-white md:min-h-screen dark:bg-gray-950">
       <header className="sticky top-0 z-50 border-b border-gray-200/80 dark:border-gray-800/80 bg-white/90 backdrop-blur-xl dark:bg-gray-950/90">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
           <Link to="/" className="flex items-center gap-2.5">
@@ -77,7 +79,7 @@ export function HomePage() {
       </header>
 
       <main>
-       <section className="relative overflow-hidden bg-[#f6f3eb] dark:bg-[#151d19]">
+       <section className="relative overflow-hidden md:px-16 bg-[#f6f3eb] dark:bg-[#151d19]">
   <div className="absolute -top-32 -right-24 h-96 w-96 rounded-full bg-[#d9e3d4]/60 blur-3xl dark:bg-emerald-900/20" />
   <div className="absolute bottom-0 left-0 h-72 w-72 rounded-full bg-[#ead7c5]/50 blur-3xl dark:bg-amber-900/10" />
 
@@ -272,7 +274,7 @@ export function HomePage() {
 </section>
 <section
   id="how-it-works"
-  className="bg-white px-4 py-20 dark:bg-gray-950 sm:px-6 lg:px-8"
+  className="bg-white px-4 py-20 dark:bg-gray-950 sm:px-6 md:px-20"
 >
   <div className="mx-auto max-w-7xl">
     <div className="mx-auto max-w-2xl text-center">
@@ -324,7 +326,7 @@ export function HomePage() {
 </section>
       </main>
 
-      <Footer />
+      <Footer scrollContainer={scrollContainer} />
     </div>
   )
 }
