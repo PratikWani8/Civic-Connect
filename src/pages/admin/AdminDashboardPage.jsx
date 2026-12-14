@@ -82,6 +82,24 @@ const statusTranslationKeys = {
   'Merged - Duplicate': 'statusMerged',
 }
 
+const tierBadgeVariant = {
+  L3: 'destructive',
+  L2: 'destructive',
+  L1: 'warning',
+  L0: 'secondary',
+}
+
+function formatDuration(ms) {
+  const totalMinutes = Math.max(1, Math.floor(ms / (60 * 1000)))
+  const hours = Math.floor(totalMinutes / 60)
+  const minutes = totalMinutes % 60
+  if (hours >= 24) {
+    const days = Math.floor(hours / 24)
+    return `${days}d ${hours % 24}h`
+  }
+  return hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`
+}
+
 export function AdminDashboardPage() {
   const { t, language } = useLanguage()
   const { user } = useAuth()
