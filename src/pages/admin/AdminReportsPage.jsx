@@ -47,13 +47,6 @@ import {
   buildWhatsAppShareUrl,
 } from '@/firebase/workerOtpDispatch'
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
-import {
   findNearbyActiveMasterTickets,
   mergeIntoMasterTicket,
 } from '@/firebase/complaintMerge'
@@ -329,8 +322,6 @@ export function AdminReportsPage() {
   useEffect(() => {
     if (debouncedSearch) return undefined
 
-    // `cancelled` is flipped by the cleanup, so a response for a previous filter/page
-    // can never overwrite the results of a newer one.
     let cancelled = false
     setLoading(true)
     setLoadError(false)
@@ -377,7 +368,6 @@ export function AdminReportsPage() {
       cancelled = true
       unsub()
     }
-    // fetchUsers only touches refs/state setters, so it is intentionally not a dependency.
   }, [statusFilter, departmentFilter, categoryFilter, dateFrom, dateTo, pageIndex, reloadKey, debouncedSearch])
 
   const handleNextPage = () => {
@@ -401,8 +391,6 @@ export function AdminReportsPage() {
     setPageIndex(pageIndex - 1)
   }
 
-  // SLA and Urgent filters are evaluated client-side; search loads the complete
-  // server-filtered result set before applying the same matcher.
   const matchesClientFilters = (c, users) => {
     if (slaFilter === 'breached' && !isSlaBreached(c)) return false
 

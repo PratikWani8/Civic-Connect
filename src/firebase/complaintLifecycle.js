@@ -78,6 +78,7 @@ export function commitComplaintTransition(
     const isNowTerminal = TERMINAL_STATUSES.includes(nextStatus)
     const wasTerminal = TERMINAL_STATUSES.includes(complaint.status)
     const isNowActive = ACTIVE_STATUSES.includes(nextStatus)
+    const isReopenedAfterResolution = complaint.status === 'Resolved' && nextStatus === 'Reopened'
 
     const assignedOfficerId = complaint.assignedOfficerId || complaint.assignedWorker?.officerId
 
@@ -348,15 +349,6 @@ export async function dispatchComplaintToOfficer(
       })
     }
 
-    const auditEventData = {
-      ...chained.eventData,
-      eventType: 'OFFICER_DISPATCHED',
-      officerId,
-      officerName: officer.name || 'Field Officer',
-      dispatchScore: candidateEvaluation.score,
-      dispatchBreakdown: candidateEvaluation.breakdown,
-    }
-
     // Add citizen notification if reporter exists
     if (complaint.reportedBy) {
       const notification = {
@@ -383,6 +375,7 @@ export async function dispatchComplaintToOfficer(
     }
   })
 }
+
 export const DISPUTE_REASONS = Object.freeze([
   'WORK_INCOMPLETE',
   'INCORRECT_LOCATION',
@@ -821,23 +814,6 @@ export async function reviewComplaintDispute(
     } else if (shouldIncrementOnRework) {
       updates.workloadReleased = false
     }
-
-    const chained = await stageChainedComplaintEvent(
-      transaction,
-      firestoreDb,
-      complaintId,
-      complaint,
-      {
-        actorUid: adminUser.uid,
-        action: outcome === 'UPHOLD_DISPUTE' ? 'Dispute upheld for rework' : 'Dispute overruled',
-        previousStatus: 'Disputed',
-        newStatus: nextStatus,
-        remarks: trimmedRemarks,
-      }
-    )
-
-    updates.auditEventCount = chained.auditEventCount
-    updates.auditChainHeadHash = chained.auditChainHeadHash
 
     transaction.update(complaintRef, updates)
     if (shouldIncrementOnRework) {

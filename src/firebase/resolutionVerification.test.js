@@ -39,6 +39,7 @@ vi.mock('firebase/firestore', () => ({
   runTransaction: (db, callback) => mocks.runTransaction(db, callback),
   serverTimestamp: mocks.serverTimestamp,
   Timestamp: mocks.Timestamp,
+  increment: vi.fn((n) => ({ _increment: n })),
 }))
 
 vi.mock('./notifications', () => ({
