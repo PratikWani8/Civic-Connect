@@ -100,121 +100,42 @@ self.addEventListener('notificationclick', (event) => {
     })
   )
 })
-// PWA Offline Caching
-const CACHE_PREFIX = 'civic-connect';
-const APP_CACHE = `${CACHE_PREFIX}-app-v1`;
-const RUNTIME_CACHE = `${CACHE_PREFIX}-runtime-v1`;
+// Dedicated Firebase Cloud Messaging service worker (registered under /firebase-cloud-messaging-push-scope).
+// Offline PWA caching and root navigation are handled separately by /sw.js so the two workers never compete for '/'.
+function isLegacyRootScope() {
+  try {
+    return new URL(self.registration.scope).pathname === '/'
+  } catch {
+    return false
+  }
+}
 
-const APP_SHELL = [
-  '/',
-  '/index.html',
-  '/manifest.webmanifest',
-  '/favicon.svg',
-];
-
-self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(APP_CACHE).then((cache) => cache.addAll(APP_SHELL))
-  );
-  self.skipWaiting();
-});
+self.addEventListener('install', () => {
+  // Only skip waiting if an older cached client erroneously registered this worker at root scope '/'.
+  if (isLegacyRootScope()) {
+    self.skipWaiting()
+  }
+})
 
 self.addEventListener('activate', (event) => {
+  if (!isLegacyRootScope()) return
+
   event.waitUntil(
     (async () => {
-      const keys = await caches.keys();
-
+      const keys = await caches.keys()
       await Promise.all(
         keys
           .filter(
             (key) =>
-              key.startsWith(CACHE_PREFIX) &&
-              ![APP_CACHE, RUNTIME_CACHE].includes(key)
+              key.startsWith('civic-connect-app-') ||
+              key.startsWith('civic-connect-runtime-')
           )
           .map((key) => caches.delete(key))
-      );
-
-      await self.clients.claim();
+      )
+      // Do not unregister if /sw.js is already installing or waiting on the root scope.
+      if (!self.registration.waiting && !self.registration.installing) {
+        await self.registration.unregister()
+      }
     })()
-  );
-});
-
-self.addEventListener('fetch', (event) => {
-  const request = event.request;
-
-  if (request.method !== 'GET') return;
-
-  const url = new URL(request.url);
-
-  if (url.origin !== self.location.origin) return;
-
-  if (url.pathname.startsWith('/assets/')) {
-    event.respondWith(
-      (async () => {
-        const cache = await caches.open(RUNTIME_CACHE);
-        const cached = await cache.match(request);
-
-        if (cached) return cached;
-
-        try {
-          const response = await fetch(request);
-
-          if (response.ok) {
-            await cache.put(request, response.clone());
-          }
-
-          return response;
-        } catch {
-          return new Response('Asset unavailable offline', {
-            status: 503,
-          });
-        }
-      })()
-    );
-
-    return;
-  }
-
-  if (request.mode === 'navigate') {
-    event.respondWith(
-      (async () => {
-        try {
-          const response = await fetch(request);
-
-          if (response.ok) {
-            const cache = await caches.open(APP_CACHE);
-            await cache.put('/index.html', response.clone());
-          }
-
-          return response;
-        } catch {
-          return (
-            (await caches.match('/index.html')) ||
-            new Response('You are offline. Please reconnect.', {
-              status: 503,
-              headers: {
-                'Content-Type': 'text/plain',
-              },
-            })
-          );
-        }
-      })()
-    );
-  }
-});
-
-// Background Sync listener: notify active window clients to flush the IndexedDB outbox in FIFO order
-self.addEventListener('sync', (event) => {
-  if (event.tag === 'civic-connect-offline-complaints') {
-    event.waitUntil(
-      self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
-        for (const client of clients) {
-          client.postMessage({
-            type: 'CIVIC_OFFLINE_SYNC',
-            tag: event.tag,
-          });
-        }
-      })
-    );
-  }
-});
+  )
+})

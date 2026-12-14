@@ -1,6 +1,7 @@
 import { lazy, Suspense } from 'react'
-import { Routes, Route } from 'react-router-dom'
+import { Routes, Route, useLocation } from 'react-router-dom'
 import { ProtectedRoute } from '@/components/common/ProtectedRoute'
+import { ErrorBoundary } from '@/components/common/ErrorBoundary'
 import { CitizenLayout } from '@/layouts/CitizenLayout'
 import { AdminLayout } from '@/layouts/AdminLayout'
 import { OfficerLayout } from '@/layouts/OfficerLayout'
@@ -49,9 +50,13 @@ const OfficerWorkOrderPage = lazy(() => import('@/pages/officer/OfficerWorkOrder
 const NotFoundPage = lazy(() => import('@/pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage })))
 
 export function AppRoutes() {
+  const location = useLocation()
+  const routeResetKey = `${location.pathname}${location.search}${location.hash}`
+
   return (
-    <Suspense fallback={<PageSkeleton />}>
-      <Routes>
+    <ErrorBoundary resetKey={routeResetKey}>
+      <Suspense fallback={<PageSkeleton />}>
+        <Routes>
         <Route path="/" element={<HomePage />} />
         <Route path="/transparency" element={<TransparencyPortalPage />} />
         <Route path="/transparency/widget" element={<TransparencyPortalPage embedMode={true} />} />
@@ -109,8 +114,9 @@ export function AppRoutes() {
           <Route path="/officer/work-order/:id" element={<OfficerWorkOrderPage />} />
         </Route>
 
-        <Route path="*" element={<NotFoundPage />} />
-      </Routes>
-    </Suspense>
+          <Route path="*" element={<NotFoundPage />} />
+        </Routes>
+      </Suspense>
+    </ErrorBoundary>
   )
 }

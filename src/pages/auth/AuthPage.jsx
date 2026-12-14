@@ -1,5 +1,5 @@
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { Flag, Eye, EyeOff, Loader2 } from 'lucide-react'
@@ -14,6 +14,46 @@ import {
   recordLoginFailure,
   resetLoginProtection,
 } from '@/utils/loginProtection'
+
+function getAuthErrorMessage(err, t, defaultMessage) {
+  const code = err?.code || ''
+
+  if (
+    code === 'auth/user-not-found' ||
+    code === 'auth/invalid-credential' ||
+    code === 'auth/wrong-password'
+  ) {
+    return t('authInvalidCredentials')
+  }
+  if (code === 'auth/email-already-in-use') {
+    return t('authEmailAlreadyExists')
+  }
+  if (code === 'auth/invalid-email') {
+    return t('authInvalidEmail')
+  }
+  if (
+    code === 'auth/weak-password' ||
+    code === 'auth/password-does-not-meet-requirements'
+  ) {
+    return t('authPasswordTooShort')
+  }
+  if (code === 'auth/too-many-requests') {
+    return t('authTooManyAttempts')
+  }
+  if (code === 'auth/network-request-failed') {
+    return t('authNetworkError')
+  }
+  if (
+    code === 'auth/invalid-api-key' ||
+    code.startsWith('auth/api-key-not-valid') ||
+    code === 'auth/configuration-not-found' ||
+    code === 'auth/operation-not-allowed'
+  ) {
+    return 'Firebase authentication is not properly configured for this environment.'
+  }
+
+  return defaultMessage
+}
 
 export function AuthPage() {
   const { login, register, resetPassword } = useAuth()
@@ -67,16 +107,7 @@ export function AuthPage() {
         setMode('signin')
         setPassword('')
       } catch (err) {
-        const msg =
-          err.code === 'auth/invalid-email'
-            ? t('authInvalidEmail')
-            : err.code === 'auth/too-many-requests'
-              ? t('authTooManyAttempts')
-              : err.code === 'auth/network-request-failed'
-                ? t('authNetworkError')
-                : t('authResetEmailError')
-
-        toast.error(msg)
+        toast.error(getAuthErrorMessage(err, t, t('authResetEmailError')))
       } finally {
         setSubmitting(false)
       }
@@ -101,11 +132,14 @@ export function AuthPage() {
       }
     }
 
+    const trimmedEmail = email.trim()
+    const trimmedName = name.trim()
+
     setSubmitting(true)
 
     try {
       if (mode === 'signin') {
-        const user = await login(email, password)
+        const user = await login(trimmedEmail, password)
         const reset = resetLoginProtection()
         setFailedAttempts(reset.failedAttempts)
         setRetrySeconds(0)
@@ -136,32 +170,22 @@ export function AuthPage() {
               : '/dashboard'
         navigate(targetRoute)
       } else {
-        await register({ name, email, password, role })
+        await register({ name: trimmedName, email: trimmedEmail, password, role })
         navigate('/dashboard')
       }
     } catch (err) {
-      if (err.code === 'auth/session-changed') return
+      if (err?.code === 'auth/session-changed') return
 
       if (
         mode === 'signin' &&
-        ['auth/user-not-found', 'auth/invalid-credential', 'auth/wrong-password'].includes(err.code)
+        ['auth/user-not-found', 'auth/invalid-credential', 'auth/wrong-password'].includes(err?.code)
       ) {
         const next = recordLoginFailure({ failedAttempts })
         setFailedAttempts(next.failedAttempts)
         setRetrySeconds(Math.ceil(next.retryDelayMs / 1_000))
       }
 
-      const msg =
-        err.code === 'auth/user-not-found' ||
-        err.code === 'auth/invalid-credential'
-          ? t('authInvalidCredentials')
-          : err.code === 'auth/email-already-in-use'
-            ? t('authEmailAlreadyExists')
-            : err.code === 'auth/weak-password'
-              ? t('authPasswordTooShort')
-              : t('authSomethingWentWrong')
-
-      toast.error(msg)
+      toast.error(getAuthErrorMessage(err, t, t('authSomethingWentWrong')))
     } finally {
       setSubmitting(false)
     }

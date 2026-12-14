@@ -25,7 +25,15 @@ export function useOfflineSync() {
   const [isSyncing, setIsSyncing] = useState(false)
   const [hasFailed, setHasFailed] = useState(false)
 
+  const clearRetryTimer = useCallback(() => {
+    if (retryTimerRef.current !== null) {
+      clearTimeout(retryTimerRef.current)
+      retryTimerRef.current = null
+    }
+  }, [])
+
   const refreshQueue = useCallback(async () => {
+    if (!isMountedRef.current) return
     if (!user?.uid) {
       setPendingCount(0)
       return
@@ -33,34 +41,39 @@ export function useOfflineSync() {
 
     try {
       const count = await offlineQueue.getOfflineComplaintCount(user.uid)
-      setPendingCount(count)
+      if (isMountedRef.current) {
+        setPendingCount(count)
+      }
     } catch (error) {
       console.error('Unable to read offline complaint queue:', error)
     }
   }, [user?.uid])
 
   const syncComplaints = useCallback(async ({ forceAll = false } = {}) => {
-    const session = auth.currentUser
-    if (
-      typeof navigator === 'undefined' ||
-      !navigator.onLine ||
-      !session ||
-      session.uid !== user?.uid ||
-      syncingRef.current === session
-    ) {
-      return
-    }
-
-    if (retryTimerRef.current) {
-      clearTimeout(retryTimerRef.current)
-      retryTimerRef.current = null
-    }
-
-    syncingRef.current = session
-    setIsSyncing(true)
-    setHasFailed(false)
+    let session = null
+    let didAcquireSync = false
 
     try {
+      session = auth.currentUser
+      if (
+        typeof navigator === 'undefined' ||
+        !navigator.onLine ||
+        !session ||
+        session.uid !== user?.uid
+      ) {
+        clearRetryTimer()
+        return
+      }
+
+      if (!isMountedRef.current || syncingRef.current === session) {
+        return
+      }
+
+      clearRetryTimer()
+      syncingRef.current = session
+      didAcquireSync = true
+      setIsSyncing(true)
+      setHasFailed(false)
       await withOfflineSyncLock(async () => {
         // Drain the IndexedDB outbox when it is available. Older releases used
         // the legacy offlineQueue store, so an IndexedDB failure must not block
@@ -78,7 +91,7 @@ export function useOfflineSync() {
         }
 
         for (const complaint of pendingItems) {
-          if (!navigator.onLine || auth.currentUser !== session) break
+          if (!isMountedRef.current || !navigator.onLine || auth.currentUser !== session) break
 
           try {
             await updateSubmissionState(complaint.localId, SYNC_STATES.SYNCING)
@@ -150,30 +163,53 @@ export function useOfflineSync() {
         }
       })
     } catch (error) {
-      setHasFailed(true)
+      clearRetryTimer()
+      if (isMountedRef.current) {
+        setHasFailed(true)
+      }
       console.error('Offline synchronization failed:', error)
     } finally {
-      if (syncingRef.current === session) syncingRef.current = null
-      setIsSyncing(false)
-      await refreshQueue()
+      if (didAcquireSync) {
+        if (syncingRef.current === session) syncingRef.current = null
+        if (isMountedRef.current) {
+          setIsSyncing(false)
+          await refreshQueue()
+        }
+      }
     }
-  }, [user?.uid, refreshQueue])
+  }, [user?.uid, refreshQueue, clearRetryTimer])
 
   useEffect(() => {
+    isMountedRef.current = true
+    syncComplaintsRef.current = syncComplaints
+
+    const runSafely = (action, label) => {
+      Promise.resolve(action()).catch((error) => {
+        console.error(`${label}:`, error)
+      })
+    }
+
     const handleOnline = () => {
       setIsOnline(true)
-      syncComplaints()
+      runSafely(syncComplaints, 'Online offline synchronization failed')
     }
-    const handleOffline = () => setIsOnline(false)
-    const handleQueueChange = () => refreshQueue()
+    const handleOffline = () => {
+      setIsOnline(false)
+      clearRetryTimer()
+    }
+    const handleQueueChange = () => {
+      runSafely(refreshQueue, 'Offline queue refresh failed')
+    }
 
     window.addEventListener('online', handleOnline)
     window.addEventListener('offline', handleOffline)
     window.addEventListener('offline-queue-updated', handleQueueChange)
-    refreshQueue()
-    syncComplaints()
+    runSafely(refreshQueue, 'Initial offline queue refresh failed')
+    runSafely(syncComplaints, 'Initial offline synchronization failed')
 
     return () => {
+      isMountedRef.current = false
+      clearRetryTimer()
       window.removeEventListener('online', handleOnline)
       window.removeEventListener('offline', handleOffline)
       window.removeEventListener('offline-queue-updated', handleQueueChange)
@@ -182,7 +218,7 @@ export function useOfflineSync() {
         retryTimerRef.current = null
       }
     }
-  }, [refreshQueue, syncComplaints])
+  }, [refreshQueue, syncComplaints, clearRetryTimer])
 
   return { syncComplaints, pendingCount, isOnline, isSyncing, hasFailed }
 }
