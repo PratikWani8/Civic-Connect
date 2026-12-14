@@ -28,22 +28,31 @@ class ErrorBoundaryClass extends Component {
       componentStack: errorInfo ? errorInfo.componentStack : null,
     }
 
-    const existing =
-      typeof window !== 'undefined'
-        ? localStorage.getItem('errorBoundaryTelemetry')
-        : null
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const existing = window.localStorage.getItem('errorBoundaryTelemetry')
+        const parsed = existing ? JSON.parse(existing) : []
+        const telemetry = Array.isArray(parsed)
+          ? [...parsed, telemetryEntry]
+          : [telemetryEntry]
 
-    const telemetry = existing
-      ? [...JSON.parse(existing), telemetryEntry]
-      : [telemetryEntry]
-
-    localStorage.setItem(
-      'errorBoundaryTelemetry',
-      JSON.stringify(telemetry)
-    )
+        window.localStorage.setItem(
+          'errorBoundaryTelemetry',
+          JSON.stringify(telemetry)
+        )
+      }
+    } catch {
+      // Ignore storage failures so error recovery never crashes secondary handlers
+    }
 
     if (process.env.NODE_ENV !== 'production') {
       console.error('Error caught by ErrorBoundary:', error, errorInfo)
+    }
+  }
+
+  componentDidUpdate(prevProps) {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.resetErrorState()
     }
   }
 
@@ -66,12 +75,17 @@ class ErrorBoundaryClass extends Component {
   renderFallback() {
     const { t } = this.props
 
-    const telemetry =
-      typeof window !== 'undefined'
-        ? JSON.parse(
-            localStorage.getItem('errorBoundaryTelemetry') || '[]'
-          )
-        : []
+    let telemetry = []
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const parsed = JSON.parse(
+          window.localStorage.getItem('errorBoundaryTelemetry') || '[]'
+        )
+        if (Array.isArray(parsed)) telemetry = parsed
+      }
+    } catch {
+      telemetry = []
+    }
 
     return (
       <div

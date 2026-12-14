@@ -5,6 +5,7 @@ import {
 import { getMessaging, getToken, onMessage, isSupported } from 'firebase/messaging'
 import app, { db } from './services'
 import firebaseConfig from './config'
+import { cleanupLegacyRootServiceWorkers } from '@/utils/pwaRegistration'
 
 function buildNotification({
   recipientUid = null,
@@ -181,6 +182,30 @@ export function showNativeNotification({ title, message, url, issueId }) {
   }
 }
 
+export const FIREBASE_MESSAGING_SW_SCOPE = '/firebase-cloud-messaging-push-scope'
+const SCOPED_PUSH_MIGRATION_PREFIX = 'civic-connect-fcm-scope-v1-'
+
+export function markScopedPushTokenSynced(userUid) {
+  if (!userUid) return
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(`${SCOPED_PUSH_MIGRATION_PREFIX}${userUid}`, '1')
+    }
+  } catch {
+    // Ignore storage access restrictions
+  }
+}
+
+export function isScopedPushTokenSynced(userUid) {
+  if (!userUid) return false
+  try {
+    return typeof localStorage !== 'undefined' &&
+      localStorage.getItem(`${SCOPED_PUSH_MIGRATION_PREFIX}${userUid}`) === '1'
+  } catch {
+    return false
+  }
+}
+
 export async function requestPushPermission(userUid) {
   if (typeof Notification === 'undefined') {
     return { status: 'unsupported' }
@@ -203,6 +228,11 @@ export async function requestPushPermission(userUid) {
 
     let registration = undefined
     if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      await cleanupLegacyRootServiceWorkers({
+        serviceWorker: navigator.serviceWorker,
+        cachesApi: null,
+      })
+
       const swParams = new URLSearchParams()
       if (firebaseConfig.messagingSenderId) swParams.set('messagingSenderId', firebaseConfig.messagingSenderId)
       if (firebaseConfig.projectId) swParams.set('projectId', firebaseConfig.projectId)
@@ -211,7 +241,10 @@ export async function requestPushPermission(userUid) {
 
       const queryStr = swParams.toString()
       const swUrl = queryStr ? `/firebase-messaging-sw.js?${queryStr}` : '/firebase-messaging-sw.js'
-      registration = await navigator.serviceWorker.register(swUrl)
+      // Isolate FCM to its dedicated push scope so it never competes with the root PWA service worker ('/').
+      registration = await navigator.serviceWorker.register(swUrl, {
+        scope: FIREBASE_MESSAGING_SW_SCOPE,
+      })
     }
 
     const vapidKey = import.meta.env?.VITE_FIREBASE_VAPID_KEY
@@ -226,6 +259,7 @@ export async function requestPushPermission(userUid) {
         pushNotificationsEnabled: true,
         updatedAt: serverTimestamp(),
       })
+      markScopedPushTokenSynced(userUid)
     }
 
     return { status: 'granted', token }

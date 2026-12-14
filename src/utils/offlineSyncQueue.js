@@ -1,4 +1,5 @@
 import { findWardForCoordinates } from './geo'
+import { generateIdempotencyKey } from './offlineConcurrency'
 
 const DB_NAME = 'civic-connect-offline-sync'
 const DB_VERSION = 1
@@ -11,6 +12,7 @@ export const SYNC_STATES = Object.freeze({
   QUEUED: 'queued',
   SYNCING: 'syncing',
   FAILED: 'failed',
+  CONFLICT: 'conflict',
 })
 
 const STALE_SYNC_TIMEOUT_MS = 120000
@@ -148,6 +150,10 @@ export async function enqueueOfflineSubmission(payload) {
     zoneName,
     jurisdictionMeta,
     syncState: SYNC_STATES.QUEUED,
+    idempotencyKey:
+      payload.idempotencyKey ||
+      generateIdempotencyKey(localId, payload.operationType || 'create'),
+    expectedVersion: payload.expectedVersion ?? 1,
     retryCount: 0,
     nextRetryAt: 0,
     lastError: null,
@@ -244,6 +250,11 @@ export async function updateSubmissionState(localId, syncState, meta = {}) {
       if (meta.retryCount !== undefined) record.retryCount = meta.retryCount
       if (meta.nextRetryAt !== undefined) record.nextRetryAt = meta.nextRetryAt
       if (meta.lastError !== undefined) record.lastError = meta.lastError
+      if (meta.evidenceAttemptId) {
+        record.evidenceAttemptIds = [...new Set([
+          ...(record.evidenceAttemptIds || []), meta.evidenceAttemptId,
+        ])]
+      }
       store.put(record)
     }
 

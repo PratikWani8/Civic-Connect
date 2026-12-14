@@ -53,9 +53,12 @@ import {
   dispatchComplaintToOfficer,
   submitResolutionForVerification,
   reviewComplaintDispute,
+  rerouteComplaintWard,
 } from '@/firebase/complaintLifecycle'
+import { getNormalizedWards } from '@/utils/wardBoundaries'
 import { uploadResolutionProof } from '@/firebase/storage'
 import { assignComplaintDepartment } from '@/firebase/complaintDepartment'
+import { getDepartmentRecommendation, getDepartmentWorkload, OPEN_TICKET_STATUSES } from '@/utils/departmentWorkload'
 import { mergeComplaints } from '@/firebase/complaintMerge'
 import { loadResolutionTemplates } from '@/firebase/resolutionTemplates'
 import { fetchOfficerCandidates, rankCandidateOfficers } from '@/firebase/officerDispatch'
@@ -198,8 +201,12 @@ export function AdminComplaintDetailsPage() {
 
   const { user: authUser } = useAuth()
   const actorUid = authUser?.uid || auth?.currentUser?.uid || null
+  const municipalWards = getNormalizedWards()
+  const [selectedWardId, setSelectedWardId] = useState('')
+  const [savingJurisdiction, setSavingJurisdiction] = useState(false)
 
   const [complaint, setComplaint] = useState(null)
+  const [translationView, setTranslationView] = useState('original')
   const [loading, setLoading] = useState(true)
   const [notFound, setNotFound] = useState(false)
   const [citizen, setCitizen] = useState(null)
@@ -251,6 +258,39 @@ export function AdminComplaintDetailsPage() {
   const [holdReason, setHoldReason] = useState('')
   const [holdNotes, setHoldNotes] = useState('')
 
+  const handleJurisdictionCorrection = async () => {
+    if (authUser?.role !== 'admin' || !actorUid) {
+      toast.error('Only authorized administrators can correct jurisdiction.')
+      return
+    }
+
+    if (!selectedWardId || savingJurisdiction) return
+
+    setSavingJurisdiction(true)
+    try {
+      const result = await rerouteComplaintWard(
+        id,
+        selectedWardId,
+        { uid: actorUid, role: authUser.role, name: authUser.name },
+        { remarks: 'Jurisdiction manually corrected by an administrator.' }
+      )
+
+      setComplaint((current) => ({
+        ...current,
+        wardId: result.newWardId,
+        ward: result.newWardId,
+        wardName: result.newWardName,
+        zoneName: result.newZoneName,
+        jurisdictionMismatch: false,
+      }))
+      setSelectedWardId(result.newWardId)
+      toast.success('Complaint jurisdiction updated successfully.')
+    } catch (error) {
+      toast.error(error.message || 'Failed to update complaint jurisdiction.')
+    } finally {
+      setSavingJurisdiction(false)
+    }
+  }
   const handleApplyRetentionHold = async () => {
     if (!holdReason.trim()) {
       toast.error('Please specify a justification for the retention hold.')
@@ -303,6 +343,24 @@ export function AdminComplaintDetailsPage() {
   const [dispatching, setDispatching] = useState(false)
   const [expandedOfficerId, setExpandedOfficerId] = useState(null)
 
+  useEffect(() => {
+    const workloadQuery = query(
+      collection(db, 'issues'),
+      where('status', 'in', OPEN_TICKET_STATUSES)
+    )
+
+    const unsubscribe = onSnapshot(workloadQuery, (snapshot) => {
+      const openComplaints = snapshot.docs.map((item) => ({
+        id: item.id,
+        ...item.data(),
+      }))
+      setDepartmentWorkload(getDepartmentWorkload(openComplaints))
+    }, (error) => {
+      console.error('Department workload subscription failed:', error)
+    })
+
+    return unsubscribe
+  }, [])
   useEffect(() => {
     let active = true
     setEventsLoading(true)
@@ -592,7 +650,7 @@ export function AdminComplaintDetailsPage() {
       await reviewComplaintDispute(
         id,
         {
-          decision: disputeDecision,
+          outcome: disputeDecision,
           remarks,
         },
         { uid: actorUid, role: 'admin' }
@@ -1440,11 +1498,34 @@ export function AdminComplaintDetailsPage() {
               <SlaCountdown complaint={complaint} className="mt-4" />
 
               <div className="mt-4">
-                <h3 className="mb-2 text-sm font-semibold text-gray-900 dark:text-white">
-                  {t('description')}
-                </h3>
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+  <h3 className="text-sm font-semibold text-gray-900 dark:text-white">
+    {t('description')}
+  </h3>
+  <div className="flex gap-2" role="group" aria-label="Complaint translation view">
+    <button
+      type="button"
+      onClick={() => setTranslationView('original')}
+      aria-pressed={translationView === 'original'}
+      className="rounded-md bg-gray-100 px-3 py-1 text-xs text-gray-700 dark:bg-gray-800 dark:text-gray-200"
+    >
+      Original
+    </button>
+    <button
+      type="button"
+      onClick={() => setTranslationView('translated')}
+      disabled={!complaint.translatedDescription}
+      aria-pressed={translationView === 'translated'}
+      className="rounded-md bg-gray-100 px-3 py-1 text-xs text-gray-700 disabled:opacity-50 dark:bg-gray-800 dark:text-gray-200"
+    >
+      English translation
+    </button>
+  </div>
+</div>
                 <p className="text-sm leading-relaxed text-gray-600 dark:text-gray-400">
-                  {complaint.description}
+                  {translationView === 'translated' && complaint.translatedDescription
+                    ? complaint.translatedDescription
+                    : complaint.originalDescription || complaint.description}
                 </p>
               </div>
 
@@ -1643,6 +1724,37 @@ export function AdminComplaintDetailsPage() {
             </CardHeader>
 
             <CardContent>
+              {(() => {
+                const recommendation = getDepartmentRecommendation(complaint.category, departmentWorkload)
+                if (!recommendation) return null
+
+                return (
+                  <div className="mb-4 rounded-lg border border-primary-200 bg-primary-50/60 p-3 dark:border-primary-800 dark:bg-primary-950/30">
+                    <p className="text-sm font-semibold text-foreground">
+                      Suggested department: {translateDepartment(recommendation.department)}
+                    </p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Based on complaint category: {complaint.category}
+                    </p>
+                    {recommendation.isOverCapacity && (
+                      <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
+                        This department is currently over its workload threshold.
+                      </p>
+                    )}
+                    {complaint.department !== recommendation.department && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="mt-2"
+                        disabled={saving}
+                        onClick={() => handleDepartmentChange(recommendation.department)}
+                      >
+                        Use recommendation
+                      </Button>
+                    )}
+                  </div>
+                )
+              })()}
               <div className="max-w-xs">
                 <Select
                   value={complaint.department || ''}
@@ -1858,7 +1970,7 @@ export function AdminComplaintDetailsPage() {
               {dispatchLoading ? (
                 <div className="flex flex-col items-center justify-center py-6 gap-2" role="status" aria-label="Loading recommendations">
                   <Loader2 className="h-5 w-5 animate-spin text-indigo-600" />
-                  <span className="text-xs text-gray-500">Evaluating candidates…</span>
+                  <span className="text-xs text-gray-500">Evaluating candidatesâ€¦</span>
                 </div>
               ) : dispatchError ? (
                 <div className="rounded-lg bg-red-50 p-3 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300 flex items-start gap-2" role="alert">
@@ -1911,7 +2023,7 @@ export function AdminComplaintDetailsPage() {
                             </div>
 
                             <p className="text-[11px] text-gray-500 dark:text-gray-400">
-                              {candidate.department || 'General Operations'} • {candidate.activeCount}/{candidate.maxCapacity} active
+                              {candidate.department || 'General Operations'} â€¢ {candidate.activeCount}/{candidate.maxCapacity} active
                             </p>
                           </div>
 
@@ -2056,6 +2168,72 @@ export function AdminComplaintDetailsPage() {
             </CardContent>
           </Card>
 
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Building2 className="h-5 w-5 text-primary-600 dark:text-primary-400" />
+                Municipal Jurisdiction
+              </CardTitle>
+              <CardDescription>
+                Ward assignment for this complaint
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <div className="grid grid-cols-2 gap-3 text-sm">
+                <div>
+                  <p className="text-gray-500 dark:text-gray-400">Ward</p>
+                  <p className="font-medium">
+                    {complaint.wardName || complaint.wardId || complaint.ward || 'Unassigned'}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-gray-500 dark:text-gray-400">Zone</p>
+                  <p className="font-medium">{complaint.zoneName || 'Unassigned'}</p>
+                </div>
+              </div>
+
+              {complaint.jurisdictionMismatch && (
+                <p role="alert" className="text-sm text-amber-700 dark:text-amber-300">
+                  Jurisdiction mismatch or unsupported location requires review.
+                </p>
+              )}
+
+              {authUser?.role === 'admin' && (
+                <div className="space-y-2 border-t pt-3 dark:border-gray-700">
+                  <Label htmlFor="jurisdiction-ward">Correct assigned ward</Label>
+                  <Select
+                    value={selectedWardId || complaint.wardId || complaint.ward || ''}
+                    onValueChange={setSelectedWardId}
+                  >
+                    <SelectTrigger id="jurisdiction-ward">
+                      <SelectValue placeholder="Select municipal ward" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {municipalWards.map((ward) => (
+                        <SelectItem key={ward.wardId} value={ward.wardId}>
+                          {ward.wardName} ({ward.wardId}) — {ward.zoneName}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="w-full"
+                    onClick={handleJurisdictionCorrection}
+                    disabled={
+                      savingJurisdiction ||
+                      !(selectedWardId || complaint.wardId || complaint.ward) ||
+                      (selectedWardId || complaint.wardId || complaint.ward) ===
+                        (complaint.wardId || complaint.ward)
+                    }
+                  >
+                    {savingJurisdiction ? 'Updating...' : 'Save jurisdiction correction'}
+                  </Button>
+                </div>
+              )}
+            </CardContent>
+          </Card>
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-base">
@@ -2274,7 +2452,7 @@ export function AdminComplaintDetailsPage() {
                         </p>
 
                         <p className="mt-0.5 line-clamp-1 text-xs text-gray-500 dark:text-gray-400">
-                          {candidate.address} • {candidate.category}
+                          {candidate.address} â€¢ {candidate.category}
                         </p>
                       </div>
                     )

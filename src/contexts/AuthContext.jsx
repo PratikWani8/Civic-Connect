@@ -8,7 +8,9 @@ import {
   sendPasswordResetEmail,
 } from 'firebase/auth'
 import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore'
+import toast from 'react-hot-toast'
 import { auth, db } from '@/firebase/services'
+import { processOfflineDraftQueue } from '@/utils/idbOfflineDrafts'
 
 const AuthContext = createContext(null)
 
@@ -255,6 +257,40 @@ export function AuthProvider({ children }) {
     if (active) active.session = null
     return currentProfile(active, current)
   }, [currentProfile])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined
+
+    let processing = false
+    const handleOnlineSync = async () => {
+      const currentSession = auth.currentUser
+      if (processing || !user?.uid || !currentSession || currentSession.uid !== user.uid) {
+        return
+      }
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return
+
+      processing = true
+      try {
+        const result = await processOfflineDraftQueue(currentSession)
+        if (result.syncedCount > 0) {
+          toast.success(
+            `Synced ${result.syncedCount} offline complaint${result.syncedCount === 1 ? '' : 's'} to server!`
+          )
+        }
+      } catch (err) {
+        console.error('AuthContext offline queue sync error:', err)
+      } finally {
+        processing = false
+      }
+    }
+
+    window.addEventListener('online', handleOnlineSync)
+    handleOnlineSync()
+
+    return () => {
+      window.removeEventListener('online', handleOnlineSync)
+    }
+  }, [user?.uid])
 
   const value = {
     user,

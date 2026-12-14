@@ -37,6 +37,7 @@ vi.mock('@/firebase/dashboardStats', () => ({
 vi.mock('firebase/firestore', () => ({
   collection: (_db, name) => ({ name }),
   orderBy: (field, dir) => ({ kind: 'orderBy', field, dir }),
+  where: (field, op, value) => ({ kind: 'where', field, op, value }),
   limit: (n) => ({ kind: 'limit', n }),
   query: (col, ...constraints) => ({ col, constraints }),
   onSnapshot: vi.fn((q, onNext, onError) => {
@@ -97,7 +98,7 @@ afterEach(async () => {
 
 describe('AdminDashboardPage data loading', () => {
   it('listens to a bounded, newest-first window instead of the whole collection', () => {
-    expect(rt.listeners).toHaveLength(1)
+    expect(rt.listeners).toHaveLength(2)
 
     const { constraints } = rt.listeners[0].q
 
@@ -110,6 +111,23 @@ describe('AdminDashboardPage data loading', () => {
     expect(constraints).toContainEqual({
       kind: 'limit',
       n: 200,
+    })
+
+    const verificationConstraints = rt.listeners[1].q.constraints
+    expect(verificationConstraints).toContainEqual({
+      kind: 'where',
+      field: 'status',
+      op: '==',
+      value: 'Pending Verification',
+    })
+    expect(verificationConstraints).toContainEqual({
+      kind: 'orderBy',
+      field: 'createdAt',
+      dir: 'desc',
+    })
+    expect(verificationConstraints).toContainEqual({
+      kind: 'limit',
+      n: 5,
     })
   })
 
@@ -175,6 +193,7 @@ describe('AdminDashboardPage data loading', () => {
     await act(async () => root.unmount())
 
     expect(rt.listeners[0].unsub).toHaveBeenCalled()
+    expect(rt.listeners[1].unsub).toHaveBeenCalled()
     expect(rt.jobs[0].stop).toHaveBeenCalled()
 
     root = createRoot(container)

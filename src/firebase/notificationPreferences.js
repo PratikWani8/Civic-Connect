@@ -64,10 +64,17 @@ export async function loadNotificationPreferences(uid) {
     const snapshot = await getDoc(doc(db, 'users', uid))
 
     if (snapshot.exists()) {
-      const saved = snapshot.data().notificationPreferences
+      const data = snapshot.data()
+      const saved = data.notificationPreferences
 
       if (saved) {
         const preferences = normalizePreferences(saved)
+        saveLocalPreferences(uid, preferences)
+        return preferences
+      }
+
+      if (data.pushNotificationsEnabled === true) {
+        const preferences = normalizePreferences({ push: true })
         saveLocalPreferences(uid, preferences)
         return preferences
       }

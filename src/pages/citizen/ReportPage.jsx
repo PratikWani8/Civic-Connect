@@ -1,5 +1,6 @@
 
 import { enqueueOfflineSubmission } from '@/utils/offlineSyncQueue'
+import { saveOfflineDraftWithIdb } from '@/utils/idbOfflineDrafts'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
@@ -11,11 +12,13 @@ import {
   collection, doc, getDocFromServer, runTransaction, serverTimestamp, query, where, getDocs,
 } from 'firebase/firestore'
 import { db, ensureAppCheckToken } from '@/firebase/services'
+import { computeSlaDeadlineTimestamp, getSlaHoursForCategory } from '@/config/slaRules'
 import { assertReportCooldownElapsed, writeReportRateLimit } from '@/firebase/reportRateLimit'
 import { endorseComplaint, toggleUpvote } from '@/firebase/endorseComplaint'
 import { allocateComplaintId, getDisplayId } from '@/firebase/complaintId'
 import { addNotificationToBatch } from '@/firebase/notifications'
 import { addComplaintEventToBatch } from '@/firebase/complaintEvents'
+import { stageGlobalStatsCreate } from '@/firebase/globalStats'
 import {
   validateComplaintPhoto,
   uploadComplaintPhoto,
@@ -24,6 +27,7 @@ import {
 } from '@/firebase/storage'
 import VoiceRecorder from '@/components/citizen/VoiceRecorder'
 import { buildBilingualComplaintFields } from '@/utils/voiceTranslation'
+import { translateComplaint } from '@/firebase/translation'
 import { AITriageCard } from '@/components/citizen/AITriageCard'
 import { analyzeComplaintPhoto } from '@/utils/aiTriage'
 import {
@@ -133,6 +137,7 @@ export function ReportPage() {
   const [category, setCategory] = useState('')
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
+  const [sourceLanguage, setSourceLanguage] = useState('auto')
   const [address, setAddress] = useState('')
   const [latitude, setLatitude] = useState('')
   const [longitude, setLongitude] = useState('')
@@ -176,6 +181,7 @@ export function ReportPage() {
 
   const [photoFile, setPhotoFile] = useState(null)
   const [photoPreview, setPhotoPreview] = useState(null)
+  const [photoUploadProgress, setPhotoUploadProgress] = useState(0)
   const [ocrRunning, setOcrRunning] = useState(false)
   const [ocrText, setOcrText] = useState('')
   const [ocrAttempted, setOcrAttempted] = useState(false)
@@ -315,31 +321,17 @@ export function ReportPage() {
         setAiTriageResult(triage)
         setTriageSeverity(triage.severity || 'Medium')
 
-        let populated = false
-        setCategory((prevCat) => {
-          if (!prevCat && triage.category) {
-            populated = true
-            return triage.category
-          }
-          return prevCat
-        })
-        setTitle((prevTitle) => {
-          if (!prevTitle?.trim() && triage.suggestedTitle) {
-            populated = true
-            return triage.suggestedTitle
-          }
-          return prevTitle
-        })
-        setDescription((prevDesc) => {
-          if (!prevDesc?.trim() && triage.suggestedDescription) {
-            populated = true
-            return triage.suggestedDescription
-          }
-          return prevDesc
-        })
-        if (populated) {
-          setAiAutoPopulated(true)
-        }
+        // React may defer functional state updaters until after this callback,
+        // so side effects must not be recorded from inside those updater functions.
+        const willPopulate =
+          (!category && Boolean(triage.category)) ||
+          (!title?.trim() && Boolean(triage.suggestedTitle)) ||
+          (!description?.trim() && Boolean(triage.suggestedDescription))
+
+        setCategory((prevCat) => prevCat || triage.category || prevCat)
+        setTitle((prevTitle) => prevTitle?.trim() ? prevTitle : (triage.suggestedTitle || prevTitle))
+        setDescription((prevDesc) => prevDesc?.trim() ? prevDesc : (triage.suggestedDescription || prevDesc))
+        if (willPopulate) setAiAutoPopulated(true)
       })
       .catch((err) => {
         console.error('AI triage failed:', err)
@@ -509,16 +501,21 @@ export function ReportPage() {
         prev.map((c) => c.id === complaint.id
           ? {
               ...c,
-              userUpvoted: true,
+              userUpvoted: upvoteResult?.upvoted !== false,
               userEndorsed: true,
               ...(upvoteResult?.upvotesCount !== undefined ? { upvotesCount: upvoteResult.upvotesCount } : {}),
               ...(upvoteResult?.upvoterUids !== undefined ? { upvoterUids: upvoteResult.upvoterUids } : {}),
-              ...(endorseResult?.endorsementCount !== undefined ? { endorsementCount: endorseResult.endorsementCount } : {}),
+              endorsementCount: endorseResult?.endorsementCount ?? c.endorsementCount,
+              endorsedBy: Array.from(new Set([...(c.endorsedBy || []), user.uid])),
             }
           : c)
       )
 
-      toast.success(t('endorsementRecorded'))
+      if (endorseResult?.added === false) {
+        toast.info(t('alreadyEndorsed'))
+      } else {
+        toast.success(t('endorsementRecorded'))
+      }
     } catch (err) {
       console.error('Failed to support/endorse complaint:', err)
       setNearbyDuplicates(prevSnapshot)
@@ -544,7 +541,7 @@ export function ReportPage() {
 
     const cleanTitle = sanitizeText(title)
     const cleanDescription = sanitizeMarkdown(description)
-    const cleanAddress = sanitizeText(address)
+const cleanAddress = sanitizeText(address)
     const cleanCategory = sanitizeText(category)
 
     if (!cleanCategory || !cleanTitle || !cleanDescription || !cleanAddress) {
@@ -577,6 +574,7 @@ export function ReportPage() {
     }
 
     isSubmittingRef.current = true
+    setPhotoUploadProgress(0)
     setSubmitting(true)
 
     try {
@@ -591,9 +589,11 @@ export function ReportPage() {
           }
         }
 
-        const queuedRecord = await enqueueOfflineSubmission({
+        const queuedRecord = await saveOfflineDraftWithIdb({
           title: cleanTitle,
           description: cleanDescription,
+          originalTitle: cleanTitle,
+          originalDescription: cleanDescription,
           category: cleanCategory,
           address: cleanAddress,
           latitude: latitude ? parseFloat(latitude) : null,
@@ -623,6 +623,7 @@ export function ReportPage() {
           upvoterUids: [],
           mergedTicketIds: [],
         })
+        await enqueueOfflineSubmission(queuedRecord).catch(() => {})
 
         recordSubmissionTimestamp(user.uid, Date.now())
         setCooldownRemaining(COOLDOWN_SECONDS)
@@ -639,8 +640,29 @@ export function ReportPage() {
         return
       }
 
-      // Attest the client before uploading evidence or writing a report.
+      // Attest the client before calling protected Cloud Functions.
       await ensureAppCheckToken()
+
+      // Translation is optional; always preserve the original complaint.
+      let translationResult = {
+        status: 'unavailable',
+        translatedTitle: null,
+        translatedDescription: null,
+        detectedLanguage: sourceLanguage === 'auto' ? null : sourceLanguage,
+        translatedLanguage: 'en',
+        provider: null,
+      }
+
+      try {
+        translationResult = await translateComplaint({
+          title: cleanTitle,
+          description: cleanDescription,
+          sourceLanguage,
+          targetLanguage: 'en',
+        })
+      } catch (translationError) {
+        console.warn('Translation skipped; saving original complaint.', translationError)
+      }
 
       const rateLimitRef = doc(db, 'reportRateLimits', user.uid)
       const existingRateLimit = await getDocFromServer(rateLimitRef)
@@ -659,7 +681,7 @@ export function ReportPage() {
 
         if (photoFile) {
           uploadPromises.push(
-            uploadComplaintPhoto(photoFile, attachmentId).then((res) => {
+            uploadComplaintPhoto(photoFile, attachmentId, undefined, setPhotoUploadProgress).then((res) => {
               if (res) {
                 photoUpload = res
                 if (res.path) uploadedArtifacts.push(res.path)
@@ -729,6 +751,15 @@ export function ReportPage() {
             complaintId,
             title: cleanTitle,
             description: cleanDescription,
+            originalTitle: cleanTitle,
+            originalDescription: cleanDescription,
+            sourceLanguage,
+            detectedLanguage: translationResult.detectedLanguage || (sourceLanguage === 'auto' ? null : sourceLanguage),
+            translatedTitle: translationResult.status === 'translated' ? translationResult.translatedTitle : null,
+            translatedDescription: translationResult.status === 'translated' ? translationResult.translatedDescription : null,
+            translatedLanguage: translationResult.translatedLanguage || 'en',
+            translationStatus: translationResult.status || 'unavailable',
+            translationProvider: translationResult.provider || null,
             category: cleanCategory,
             address: cleanAddress,
             latitude: parsedCoords ? parsedCoords.lat : null,
@@ -758,6 +789,9 @@ export function ReportPage() {
             upvotesCount: 0,
             upvoterUids: [],
             mergedTicketIds: [],
+            slaDeadline: computeSlaDeadlineTimestamp(cleanCategory, '', new Date()),
+            slaTargetHours: getSlaHoursForCategory(cleanCategory),
+            isEscalated: false,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           }
@@ -770,6 +804,7 @@ export function ReportPage() {
           }
 
           transaction.set(issueRef, issuePayload)
+          stageGlobalStatsCreate(transaction, issuePayload, db)
 
           addComplaintEventToBatch(transaction, issueRef.id, {
             actorUid: user.uid,
@@ -846,6 +881,7 @@ export function ReportPage() {
                 <Label htmlFor="title">{t('complaintTitle')} *</Label>
                 <Input
                   id="title"
+                  ref={titleInputRef}
                   placeholder={t('complaintTitlePlaceholder')}
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
@@ -879,7 +915,27 @@ export function ReportPage() {
 
               <div className="space-y-2">
                 <Label htmlFor="description">{t('description')} *</Label>
-                <textarea
+                <div className="mb-4">
+  <label htmlFor="complaint-source-language" className="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-200">
+    Complaint language
+  </label>
+  <select
+    id="complaint-source-language"
+    value={sourceLanguage}
+    onChange={(event) => setSourceLanguage(event.target.value)}
+    className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-white"
+  >
+    <option value="auto">Auto-detect</option>
+    <option value="en">English</option>
+    <option value="hi">Hindi</option>
+    <option value="mr">Marathi</option>
+    <option value="ta">Tamil</option>
+    <option value="te">Telugu</option>
+    <option value="bn">Bengali</option>
+    <option value="es">Spanish</option>
+  </select>
+</div>
+<textarea
                   id="description"
                   rows={4}
                   className="flex w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500 disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100 dark:placeholder:text-gray-500 resize-none"
@@ -961,6 +1017,27 @@ export function ReportPage() {
                             ? `${(photoFile.size / (1024 * 1024)).toFixed(2)} MB`
                             : ''}
                         </p>
+                        {submitting && (
+                          <div className="mt-2 w-full" role="status" aria-live="polite">
+                            <div className="flex justify-between text-xs text-gray-500 dark:text-gray-400">
+                              <span>Uploading evidence</span>
+                              <span>{photoUploadProgress}%</span>
+                            </div>
+                            <div
+                              className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700"
+                              role="progressbar"
+                              aria-label="Photo upload progress"
+                              aria-valuemin={0}
+                              aria-valuemax={100}
+                              aria-valuenow={photoUploadProgress}
+                            >
+                              <div
+                                className="h-full rounded-full bg-primary-600 transition-all"
+                                style={{ width: `${photoUploadProgress}%` }}
+                              />
+                            </div>
+                          </div>
+                        )}
                       </div>
                     </div>
                     <Button

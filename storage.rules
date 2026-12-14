@@ -9,23 +9,59 @@ service firebase.storage {
 
     function isAdmin() {
       return isAuthenticated() && (
-        request.auth.token.role == 'admin' ||
-        firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'admin'
+        request.auth.token.get('role', null) == 'admin' ||
+        (firestore.exists(/databases/(default)/documents/users/$(request.auth.uid)) &&
+          firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'admin')
       );
+    }
+
+    function isOfficer() {
+      return isAuthenticated() && (
+        request.auth.token.get('role', null) == 'officer' ||
+        (request.auth.token.get('role', null) == null &&
+          firestore.exists(/databases/(default)/documents/users/$(request.auth.uid)) &&
+          firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'officer')
+      );
+    }
+
+    function complaintExists(complaintId) {
+      return firestore.exists(/databases/(default)/documents/issues/$(complaintId));
+    }
+
+    function complaintData(complaintId) {
+      return firestore.get(/databases/(default)/documents/issues/$(complaintId)).data;
     }
 
     function isComplaintOwner(complaintId) {
       return isAuthenticated() && (
-        !firestore.exists(/databases/(default)/documents/issues/$(complaintId)) ||
-        firestore.get(/databases/(default)/documents/issues/$(complaintId)).data.reportedBy == request.auth.uid
+        !complaintExists(complaintId) ||
+        complaintData(complaintId).reportedBy == request.auth.uid
       );
     }
 
+    // Officers may only publish work-completion evidence for a complaint they
+    // are dispatched to, and only while it is actively being worked on.
+    function isAssignedOfficerForProof(complaintId) {
+      return isOfficer() &&
+        complaintExists(complaintId) &&
+        (complaintData(complaintId).get('assignedOfficerUid', null) == request.auth.uid ||
+          complaintData(complaintId).get('assignedOfficerId', null) == request.auth.uid ||
+          complaintData(complaintId).get('assignedWorker', {}).get('officerId', null) == request.auth.uid) &&
+        complaintData(complaintId).get('status', null) == 'In Progress';
+    }
+
     // Complaint photo attachments
+    match /complaint-photos/{complaintId} {
+      allow list: if isAuthenticated();
+    }
+
     match /complaint-photos/{complaintId}/{fileName} {
       allow read: if isAuthenticated();
 
-      allow create: if isAuthenticated()
+      // Only the reporter may attach photos to a complaint. A missing document
+      // is still allowed because the report form and the offline queue upload
+      // evidence for a pre-generated id before the complaint is written.
+      allow create: if isComplaintOwner(complaintId)
         && request.resource.size > 0
         && request.resource.size <= 5 * 1024 * 1024
         && request.resource.contentType.matches('image/(jpeg|jpg|png)');
@@ -36,10 +72,14 @@ service firebase.storage {
     }
 
     // Complaint voice recordings
+    match /complaint-audio/{complaintId} {
+      allow list: if isAuthenticated();
+    }
+
     match /complaint-audio/{complaintId}/{fileName} {
       allow read: if isAuthenticated();
 
-      allow create: if isAuthenticated()
+      allow create: if isComplaintOwner(complaintId)
         && request.resource.size > 0
         && request.resource.size <= 10 * 1024 * 1024
         && request.resource.contentType.matches(
@@ -56,7 +96,7 @@ service firebase.storage {
     match /complaint-resolution-proof/{complaintId}/{fileName} {
       allow read: if isAuthenticated();
 
-      allow create: if isAuthenticated()
+      allow create: if (isAdmin() || isAssignedOfficerForProof(complaintId))
         && request.resource.size > 0
         && request.resource.size <= 5 * 1024 * 1024
         && request.resource.contentType.matches('image/(jpeg|jpg|png)');

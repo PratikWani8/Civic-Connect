@@ -11,7 +11,10 @@ export function ConnectionErrorBanner({ onRetry }) {
       role="alert"
       className="flex flex-col sm:flex-row sm:items-center gap-4 rounded-xl border border-red-200 bg-red-50 p-4 dark:border-red-900/50 dark:bg-red-950/30"
     >
-      <WifiOff className="h-5 w-5 shrink-0 text-red-600 dark:text-red-400" />
+      <WifiOff
+        aria-hidden="true"
+        className="h-5 w-5 shrink-0 text-red-600 dark:text-red-400"
+      />
 
       <div className="flex-1">
         <p className="text-sm font-medium text-red-800 dark:text-red-300">
@@ -29,7 +32,7 @@ export function ConnectionErrorBanner({ onRetry }) {
         onClick={onRetry}
         className="shrink-0"
       >
-        <RefreshCw />
+        <RefreshCw aria-hidden="true" />
         {t('retryConnection')}
       </Button>
     </div>

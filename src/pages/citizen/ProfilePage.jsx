@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { Camera, Save, Loader2, BellRing, Trophy } from 'lucide-react'
 import { doc, getDoc } from 'firebase/firestore'
+import { getCitizenComplaintExport, recordCitizenDataExport } from '@/firebase/citizenDataExport'
 import { db } from '@/firebase/services'
 import { validateProfilePhoto, uploadProfilePhoto } from '@/firebase/storage'
 import { PageHeader } from '@/components/common/PageHeader'
@@ -95,6 +96,9 @@ export function ProfilePage() {
     DEFAULT_NOTIFICATION_PREFERENCES
   )
   const [preferencesLoading, setPreferencesLoading] = useState(true)
+  const [exportRecords, setExportRecords] = useState(null)
+  const [exportLoading, setExportLoading] = useState(false)
+  const [exporting, setExporting] = useState(false)
 
   // Live Civic Gamification & Leaderboard State
   const {
@@ -356,6 +360,49 @@ export function ProfilePage() {
     }
   }
 
+  const handlePreviewExport = async () => {
+    if (!user?.uid || exportLoading || exporting) return
+    setExportLoading(true)
+    setExportRecords(null)
+    try {
+      const records = await getCitizenComplaintExport(user.uid)
+      setExportRecords(records)
+      if (records.length === 0) toast.success('No complaints found in your account.')
+    } catch (error) {
+      console.error('Complaint export preview failed:', error)
+      toast.error(error.message || 'Could not prepare your export.')
+    } finally {
+      setExportLoading(false)
+    }
+  }
+
+  const handleDownloadExport = async () => {
+    if (!user?.uid || !Array.isArray(exportRecords) || exporting) return
+    setExporting(true)
+    try {
+      await recordCitizenDataExport(user.uid, exportRecords.length)
+      const payload = {
+        schemaVersion: 1,
+        exportedAt: new Date().toISOString(),
+        complaints: exportRecords,
+      }
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `my-complaints-${new Date().toISOString().slice(0, 10)}.json`
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      URL.revokeObjectURL(url)
+      toast.success('Your complaint data has been exported.')
+    } catch (error) {
+      console.error('Complaint export failed:', error)
+      toast.error(error.message || 'Could not export your data. Please try again.')
+    } finally {
+      setExporting(false)
+    }
+  }
   return (
     <div>
       <PageHeader
@@ -466,6 +513,61 @@ export function ProfilePage() {
           loading={gamificationLoading}
         />
 
+        <Card>
+          <CardHeader>
+            <CardTitle>Privacy &amp; Your Data</CardTitle>
+            <CardDescription>
+              Preview and download a JSON copy of complaints submitted from your account.
+              Only complaint records submitted from your account are included.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="flex flex-wrap gap-3">
+              <Button type="button" variant="outline" onClick={handlePreviewExport}
+                disabled={!user?.uid || exportLoading || exporting}>
+                {exportLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                {exportLoading ? 'Preparing preview…' : 'Preview my data'}
+              </Button>
+              <Button type="button" onClick={handleDownloadExport}
+                disabled={!Array.isArray(exportRecords) || exporting || exportLoading}>
+                {exporting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                {exporting ? 'Exporting…' : 'Download JSON'}
+              </Button>
+            </div>
+
+            {Array.isArray(exportRecords) && (
+              <div className="space-y-2 rounded-lg border border-gray-200 p-3 dark:border-gray-700">
+                <p className="text-sm font-medium text-gray-900 dark:text-white">
+                  Preview: {exportRecords.length} complaint{exportRecords.length === 1 ? '' : 's'}
+                </p>
+                {exportRecords.length === 0 ? (
+                  <p className="text-sm text-gray-500 dark:text-gray-400">
+                    There are no complaints associated with your account yet.
+                  </p>
+                ) : (
+                  <div className="max-h-72 space-y-3 overflow-y-auto">
+                    {exportRecords.map((record) => (
+                      <div key={record.id} className="rounded-md bg-gray-50 p-3 text-sm dark:bg-gray-900">
+                        <p className="font-medium text-gray-900 dark:text-white">
+                          {record.complaintId} · {record.category || 'Uncategorized'}
+                        </p>
+                        <p className="mt-1 text-gray-700 dark:text-gray-300">{record.title}</p>
+                        <p className="mt-1 text-gray-500 dark:text-gray-400">
+                          Status: {record.status || 'Unknown'} · Submitted: {record.createdAt || 'Unavailable'}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="space-y-1 text-xs text-gray-500 dark:text-gray-400">
+              <p>Export activity is recorded for security auditing. The audit stores only the export format, record count, and timestamp.</p>
+              <p>Complaint records are retained according to applicable municipal and platform requirements. To request deletion, contact the municipal administrator through the app. Some records may need to be retained for legal or operational reasons.</p>
+            </div>
+          </CardContent>
+        </Card>
         {/* Personal Information Form Card */}
         <Card>
           <CardHeader>
