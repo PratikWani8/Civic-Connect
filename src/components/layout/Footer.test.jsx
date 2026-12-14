@@ -10,6 +10,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { Footer } from './Footer'
 import { BackToTop } from '@/components/common/BackToTop'
 import { LanguageProvider } from '@/contexts/LanguageContext'
+import { DEFAULT_OFFICE_HOURS } from '@/data/municipalData'
 import { DEFAULT_MUNICIPAL_WARDS } from '@/utils/spotlightSearch'
 
 describe('Footer Component', () => {
@@ -86,10 +87,10 @@ describe('Footer Component', () => {
     renderFooter()
     expect(container.textContent).not.toContain('09:30')
     const dialog = openDetail('Zonal Office Hours')
-    expect(dialog.textContent).toContain('Sample Office Hours (Reference)')
-    expect(dialog.textContent).toContain('09:30 AM - 05:30 PM (Mon - Fri)')
-    expect(dialog.textContent).toContain('09:30 AM - 01:30 PM (1st & 3rd Sat)')
-    expect(dialog.textContent).toContain('Closed for In-Person Counters')
+    expect(dialog.textContent).toContain(DEFAULT_OFFICE_HOURS.title)
+    expect(dialog.textContent).toContain(DEFAULT_OFFICE_HOURS.weekdays)
+    expect(dialog.textContent).toContain(DEFAULT_OFFICE_HOURS.saturday)
+    expect(dialog.textContent).toContain(DEFAULT_OFFICE_HOURS.sunday)
     expect(dialog.textContent).toContain('Available 24x7 via CivicConnect Portal')
   })
 
