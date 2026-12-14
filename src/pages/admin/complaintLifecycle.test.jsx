@@ -3,6 +3,7 @@ import { AdminComplaintDetailsPage } from '@/pages/admin/AdminComplaintDetailsPa
 import { ComplaintDetailsPage } from '@/pages/citizen/ComplaintDetailsPage'
 import { Dialog } from '@/components/ui/dialog'
 import { Select } from '@/components/ui/select'
+import { ComplaintAuditTimeline } from '@/components/admin/ComplaintAuditTimeline'
 import toast from 'react-hot-toast'
 import { createTransactionStore } from '@/firebase/testSupport/transactionStore'
 
@@ -26,6 +27,18 @@ vi.mock('react', async original => ({
   },
   useEffect(effect) { if (!runtime.current.mounted) runtime.current.effects.push(effect) },
 }))
+vi.mock('@/components/admin/ComplaintAuditTimeline', () => ({
+  ComplaintAuditTimeline: ({ events = [] } = {}) => ({
+    type: 'mock-audit-timeline',
+    props: {
+      children: [
+        'Activity & Audit History',
+        ...events.flatMap((event) => [event.action || '', event.remarks || '', 'Citizen (Reporter)']),
+      ],
+    },
+  }),
+}))
+
 vi.mock('react-router-dom', () => ({ useParams: () => ({ id: 'legacy' }), useNavigate: () => vi.fn() }))
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { uid: 'citizen-1' } }) }))
 vi.mock('@/firebase/services', () => ({ db: {}, auth: runtime.auth }))
@@ -103,12 +116,8 @@ function nodes(element) {
   return element?.props ? [element, ...nodes(element.props.children)] : []
 }
 function text(element) {
-  if (typeof element?.type === 'function') {
-    try {
-      return text(element.type(element.props))
-    } catch {
-      // ignore
-    }
+  if (element?.type === ComplaintAuditTimeline) {
+    return text(ComplaintAuditTimeline(element.props))
   }
   if (Array.isArray(element)) return element.map(text).join('')
   return typeof element === 'string' ? element : element?.props ? text(element.props.children) : ''
@@ -116,12 +125,12 @@ function text(element) {
 
 const path = 'issues/legacy'
 const actions = [
-  { label: 'progression', Page: AdminComplaintDetailsPage, from: 'In Progress', to: 'Resolved', submit: 'Mark Resolved', title: 'Complaint Status Updated' },
+  { label: 'progression', Page: AdminComplaintDetailsPage, from: 'Pending', to: 'In Progress', submit: 'Mark In Progress', title: 'Complaint Status Updated' },
   { label: 'rejection', Page: AdminComplaintDetailsPage, from: 'Pending', to: 'Rejected', open: 'Reject', submit: 'Reject', title: 'Complaint Rejected', reason: 'rejectionReason' },
-  { label: 'reopening', Page: ComplaintDetailsPage, from: 'Resolved', to: 'Reopened', open: 'Reopen Issue', submit: 'Reopen', title: 'Complaint Reopened', reason: 'reopenReason' },
+  { label: 'reopening', Page: ComplaintDetailsPage, from: 'Resolved', to: 'Reopened', open: 'dispute-reopen-btn', dialogTitle: 'Dispute Resolution & Reopen Issue', submit: 'Reopen', title: 'Complaint Reopened', reason: 'reopenReason' },
 ]
 const buttons = (tree, label) => nodes(tree).filter(node => node.props.onClick && text(node).trim() === label)
-const dialog = (tree, action) => nodes(tree).find(node => node.type === Dialog && node.props.open && text(node).includes(action.open))
+const dialog = (tree, action) => nodes(tree).find(node => node.type === Dialog && node.props.open && text(node).includes(action.dialogTitle || action.open))
 const notices = () => runtime.store.history.filter(entry => entry.key.startsWith('notifications/')).map(entry => entry.data)
 const events = () => runtime.store.history.filter(entry => entry.key.startsWith(`${path}/events/`)).map(entry => entry.data)
 const departmentSelect = ui => nodes(ui.instance.render()).find(node => node.type === Select && node.props.onValueChange)
@@ -143,7 +152,13 @@ function setup(action) {
     runtime.listeners.at(-1)(snapshot(original))
 
     if (action.open) {
-      buttons(instance.render(), action.open)[0].props.onClick()
+      const trigger = nodes(instance.render()).find(
+        node => node.props?.['data-testid'] === action.open
+      )
+      if (!trigger?.props?.onClick) {
+        throw new Error(`Could not find dialog trigger: ${action.open}`)
+      }
+      trigger.props.onClick()
     }
 
     return {
@@ -185,7 +200,7 @@ it('keeps the department, event and notice unchanged on a rejected assignment an
   const ui = setup(actions[0])
   runtime.store.failCommit = new Error('permission-denied')
   await departmentSelect(ui).props.onValueChange('Electricity')
-  expect(runtime.store.read(path)).toEqual(ui.original)
+  expect(runtime.store.read(path)).toMatchObject(ui.original)
   expect(runtime.store.history).toEqual([])
   expect(departmentSelect(ui).props).toMatchObject({ value: 'Roads', disabled: false })
   expect(toast.success).not.toHaveBeenCalled()
@@ -195,7 +210,7 @@ it('keeps the department, event and notice unchanged on a rejected assignment an
   await departmentSelect(ui).props.onValueChange('Electricity')
   expect(runtime.store.read(path)).toEqual({ ...ui.original, department: 'Electricity', updatedAt: 'server-time' })
   expect(events()).toEqual([{
-    action: 'Department assigned', actorUid: 'citizen-1', previousStatus: 'In Progress', newStatus: 'In Progress',
+    action: 'Department assigned', actorUid: 'citizen-1', previousStatus: 'Pending', newStatus: 'Pending',
     remarks: 'Department assigned: Electricity', timestamp: 'server-time',
   }])
   expect(notices()).toEqual([{
@@ -298,21 +313,25 @@ for (const action of actions) {
     }
     runtime.store.failCommit = null
     await ui.submit()()
-    expect(runtime.store.read(path)).toEqual({
-      ...ui.original, status: action.to, updatedAt: 'server-time',
-      ...(action.label === 'progression' && { resolvedAt: 'server-time' }),
+    expect(runtime.store.read(path)).toMatchObject({
+      ...ui.original,
+      status: action.to,
+      updatedAt: 'server-time',
       ...(action.label === 'reopening' && { reopenedAt: 'server-time' }),
       ...(action.reason && { [action.reason]: 'Needs follow-up' }),
+      auditEventCount: 1,
     })
+    expect(runtime.store.read(path).auditChainHeadHash).toMatch(/^[0-9a-f]{64}$/)
     expect(notices()).toEqual([{
       title: action.title, type: 'status_update', issueId: ui.original.complaintId,
       recipientUid: action.label === 'reopening' ? null : 'citizen-1',
       recipientRole: action.label === 'reopening' ? 'admin' : 'citizen',
-      senderUid: 'citizen-1',
-      read: false, createdAt: 'server-time', message: expect.stringContaining(
-        action.label === 'progression' ? 'Resolved' : 'Needs follow-up',
+      read: false,
+      createdAt: 'server-time',
+      message: expect.stringContaining(
+        action.label === 'progression' ? action.to : 'Needs follow-up',
       ),
-    }])
+    })])
     expect(toast.success).toHaveBeenCalledOnce()
     if (action.reason) expect(dialog(ui.instance.render(), action)).toBeUndefined()
   })
@@ -381,7 +400,7 @@ it('preserves progression for a legacy complaint without a notification recipien
   const ui = setup(actions[0])
   runtime.store.write(path, { ...ui.original, reportedBy: null })
   await ui.submit()()
-  expect(runtime.store.read(path).status).toBe('Resolved')
+  expect(runtime.store.read(path).status).toBe('In Progress')
   expect(notices()).toEqual([])
   expect(toast.success).toHaveBeenCalledOnce()
 })

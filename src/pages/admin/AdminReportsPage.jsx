@@ -7,8 +7,11 @@ import {
   Download,
   FileText,
   Flag,
+  GitMerge,
   LoaderCircle,
   Search,
+  Share2,
+  Wrench,
   X,
 } from 'lucide-react'
 import { doc, getDoc } from 'firebase/firestore'
@@ -30,6 +33,23 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
+import { Label } from '@/components/ui/label'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import {
+  dispatchWorkerWithOtp,
+  buildWorkerPortalUrl,
+  buildWhatsAppShareUrl,
+} from '@/firebase/workerOtpDispatch'
+import {
+  findNearbyActiveMasterTickets,
+  mergeIntoMasterTicket,
+} from '@/firebase/complaintMerge'
 import {
   Select,
   SelectContent,
@@ -38,6 +58,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { SlaBadge } from '@/components/common/SlaBadge'
+import { formatCompactSlaCountdown } from '@/config/slaRules'
 import { SlaEscalationBanner } from '@/components/admin/SlaEscalationBanner'
 import { DepartmentCsatWidget } from '@/components/admin/DepartmentCsatWidget'
 import { DepartmentScorecard } from '@/components/admin/DepartmentScorecard'
@@ -176,6 +197,11 @@ export function AdminReportsPage() {
   const [searchQuery, setSearchQuery] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
   const [showSuggestions, setShowSuggestions] = useState(false)
+  const [dispatchTarget, setDispatchTarget] = useState(null)
+  const [workerName, setWorkerName] = useState('')
+  const [workerPhone, setWorkerPhone] = useState('')
+  const [dispatchingWorker, setDispatchingWorker] = useState(false)
+  const [dispatchResult, setDispatchResult] = useState(null)
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -296,8 +322,6 @@ export function AdminReportsPage() {
   useEffect(() => {
     if (debouncedSearch) return undefined
 
-    // `cancelled` is flipped by the cleanup, so a response for a previous filter/page
-    // can never overwrite the results of a newer one.
     let cancelled = false
     setLoading(true)
     setLoadError(false)
@@ -344,7 +368,6 @@ export function AdminReportsPage() {
       cancelled = true
       unsub()
     }
-    // fetchUsers only touches refs/state setters, so it is intentionally not a dependency.
   }, [statusFilter, departmentFilter, categoryFilter, dateFrom, dateTo, pageIndex, reloadKey, debouncedSearch])
 
   const handleNextPage = () => {
@@ -368,8 +391,6 @@ export function AdminReportsPage() {
     setPageIndex(pageIndex - 1)
   }
 
-  // SLA and Urgent filters are evaluated client-side; search loads the complete
-  // server-filtered result set before applying the same matcher.
   const matchesClientFilters = (c, users) => {
     if (slaFilter === 'breached' && !isSlaBreached(c)) return false
 
@@ -395,7 +416,14 @@ export function AdminReportsPage() {
     return matchesComplaintSearch(c, debouncedSearch, users[c.reportedBy])
   }
 
-  const filtered = complaints.filter((c) => matchesClientFilters(c, userCache))
+  const filtered = complaints
+    .filter((c) => matchesClientFilters(c, userCache))
+    .sort((a, b) => {
+      const aEsc = a.isEscalated ? 1 : 0
+      const bEsc = b.isEscalated ? 1 : 0
+      if (aEsc !== bEsc) return bEsc - aEsc
+      return 0
+    })
   const visibleComplaints = debouncedSearch
     ? filtered.slice(pageIndex * REPORTS_PAGE_SIZE, (pageIndex + 1) * REPORTS_PAGE_SIZE)
     : filtered
@@ -938,6 +966,28 @@ export function AdminReportsPage() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5 justify-end">
+                      {complaint.isEscalated && (
+                        <Badge
+                          variant="destructive"
+                          data-testid="escalated-badge"
+                          className="uppercase tracking-wider text-[10px] font-bold whitespace-nowrap"
+                        >
+                          Escalated
+                        </Badge>
+                      )}
+                      {(() => {
+                        const countdown = formatCompactSlaCountdown(complaint)
+                        if (!countdown) return null
+                        return (
+                          <Badge
+                            variant={countdown.overdue ? 'destructive' : 'warning'}
+                            data-testid="sla-countdown-badge"
+                            className="text-[11px] font-semibold whitespace-nowrap"
+                          >
+                            {countdown.text}
+                          </Badge>
+                        )
+                      })()}
                       <SlaBadge
                         complaint={complaint}
                         className="whitespace-nowrap"
@@ -1025,6 +1075,78 @@ export function AdminReportsPage() {
                       </span>{' '}
                       {formatDate(complaint.createdAt, language) || '-'}
                     </p>
+
+                    {complaint.status !== 'Resolved' && complaint.status !== 'Rejected' && (
+                      <div
+                        className="flex flex-wrap items-center gap-2 pt-2 border-t border-gray-100 dark:border-gray-800"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          data-testid={`dispatch-worker-btn-${complaint.id}`}
+                          className="h-7 text-xs gap-1"
+                          onClick={() => {
+                            setDispatchTarget(complaint)
+                            setWorkerName(complaint.assignedWorker?.name || '')
+                            setWorkerPhone(complaint.assignedWorker?.phone || '')
+                            setDispatchResult(
+                              complaint.workOrderToken
+                                ? {
+                                    workOrderToken: complaint.workOrderToken,
+                                    completionOtp: complaint.completionOtp,
+                                    workOrderUrl: buildWorkerPortalUrl({
+                                      ticketId: complaint.id,
+                                      workOrderToken: complaint.workOrderToken,
+                                    }),
+                                    whatsappUrl: buildWhatsAppShareUrl({
+                                      phone: complaint.assignedWorker?.phone || '',
+                                      complaintId: getDisplayId(complaint),
+                                      title: complaint.title,
+                                      address: complaint.address,
+                                      workOrderUrl: buildWorkerPortalUrl({
+                                        ticketId: complaint.id,
+                                        workOrderToken: complaint.workOrderToken,
+                                      }),
+                                    }),
+                                  }
+                                : null
+                            )
+                          }}
+                        >
+                          <Wrench className="h-3 w-3" />
+                          {complaint.workOrderToken ? 'Work Order' : 'Dispatch Worker'}
+                        </Button>
+
+                        {complaint.workOrderToken && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="default"
+                            className="h-7 text-xs gap-1 bg-emerald-600 hover:bg-emerald-700 text-white"
+                            asChild
+                          >
+                            <a
+                              href={buildWhatsAppShareUrl({
+                                phone: complaint.assignedWorker?.phone || '',
+                                complaintId: getDisplayId(complaint),
+                                title: complaint.title,
+                                address: complaint.address,
+                                workOrderUrl: buildWorkerPortalUrl({
+                                  ticketId: complaint.id,
+                                  workOrderToken: complaint.workOrderToken,
+                                }),
+                              })}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              <Share2 className="h-3 w-3" /> Share via WhatsApp
+                            </a>
+                          </Button>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </CardContent>
               </Card>
@@ -1076,6 +1198,122 @@ export function AdminReportsPage() {
         onSelectionChange={setSelectedIds}
         actorUid={user?.uid}
       />
+
+      <Dialog
+        open={Boolean(dispatchTarget)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDispatchTarget(null)
+            setDispatchResult(null)
+          }
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Dispatch Field Worker &amp; Generate OTP</DialogTitle>
+            <DialogDescription>
+              Generates a tokenized mobile work-order link and 4-digit completion OTP for on-site verification.
+            </DialogDescription>
+          </DialogHeader>
+
+          {dispatchTarget && (
+            <div className="space-y-4">
+              <div className="rounded-lg bg-gray-50 dark:bg-gray-900 p-3 text-xs space-y-1">
+                <p className="font-mono font-semibold text-gray-500">
+                  {getDisplayId(dispatchTarget)}
+                </p>
+                <p className="font-semibold text-gray-900 dark:text-white">
+                  {dispatchTarget.title}
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="dispatch-worker-name" className="text-xs">
+                  Technician Name
+                </Label>
+                <Input
+                  id="dispatch-worker-name"
+                  value={workerName}
+                  onChange={(e) => setWorkerName(e.target.value)}
+                  placeholder="e.g. Rajesh Kumar"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="dispatch-worker-phone" className="text-xs">
+                  Technician WhatsApp Phone (10-digit or +91...)
+                </Label>
+                <Input
+                  id="dispatch-worker-phone"
+                  value={workerPhone}
+                  onChange={(e) => setWorkerPhone(e.target.value)}
+                  placeholder="e.g. 9876543210"
+                />
+              </div>
+
+              <Button
+                type="button"
+                disabled={dispatchingWorker}
+                className="w-full"
+                onClick={async () => {
+                  if (!workerName.trim() || !workerPhone.trim()) {
+                    toast.error('Please enter both worker name and phone number.')
+                    return
+                  }
+                  setDispatchingWorker(true)
+                  try {
+                    const res = await dispatchWorkerWithOtp({
+                      ticketId: dispatchTarget.id,
+                      workerName,
+                      workerPhone,
+                      adminUid: user?.uid,
+                    })
+                    setDispatchResult(res)
+                    toast.success(`Work Order dispatched! OTP: ${res.completionOtp}`)
+                  } catch (err) {
+                    toast.error(err?.message || 'Failed to dispatch worker')
+                  } finally {
+                    setDispatchingWorker(false)
+                  }
+                }}
+              >
+                {dispatchingWorker ? 'Generating...' : 'Generate Work Order & OTP'}
+              </Button>
+
+              {dispatchResult && (
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 dark:border-emerald-900/50 dark:bg-emerald-950/30 p-3 space-y-2.5 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-emerald-900 dark:text-emerald-200">
+                      Citizen Completion OTP:
+                    </span>
+                    <span className="font-mono text-base font-bold tracking-widest text-emerald-700 dark:text-emerald-300">
+                      {dispatchResult.completionOtp}
+                    </span>
+                  </div>
+                  <p className="break-all font-mono text-[11px] text-gray-600 dark:text-gray-300">
+                    {dispatchResult.workOrderUrl}
+                  </p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="w-full gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white"
+                    asChild
+                  >
+                    <a
+                      href={dispatchResult.whatsappUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-testid="share-whatsapp-link"
+                    >
+                      <Share2 className="h-3.5 w-3.5" /> Share via WhatsApp
+                    </a>
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

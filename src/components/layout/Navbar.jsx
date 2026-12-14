@@ -157,6 +157,50 @@ export function Navbar({ onMenuClick }) {
     return unsub
   }, [user?.uid, user?.role])
 
+  useEffect(() => {
+    if (!user?.uid || getPushPermissionStatus() !== 'granted') return
+    if (
+      typeof navigator === 'undefined' ||
+      !('serviceWorker' in navigator) ||
+      typeof navigator.serviceWorker.getRegistrations !== 'function'
+    ) {
+      return
+    }
+
+    let active = true
+    ;(async () => {
+      try {
+        const registrations = await navigator.serviceWorker.getRegistrations()
+        const hasScopedRegistration = registrations.some((reg) => {
+          try {
+            return new URL(reg.scope).pathname.startsWith('/firebase-cloud-messaging-push-scope')
+          } catch {
+            return false
+          }
+        })
+        let synced = false
+        try {
+          synced = typeof localStorage !== 'undefined' &&
+            localStorage.getItem(`civic-connect-fcm-scope-v1-${user.uid}`) === '1'
+        } catch {
+          synced = false
+        }
+        if (hasScopedRegistration && synced) return
+
+        const preferences = await loadNotificationPreferences(user.uid)
+        if (!preferences.push || !active) return
+
+        await requestPushPermission(user.uid)
+      } catch {
+        // Silent best-effort token renewal after service worker scope migration
+      }
+    })()
+
+    return () => {
+      active = false
+    }
+  }, [user?.uid])
+
   const handleLogout = async () => {
     await logout()
     navigate('/auth')

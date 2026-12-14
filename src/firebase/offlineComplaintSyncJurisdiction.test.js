@@ -5,6 +5,7 @@ import {
 } from '@/utils/offlineQueue'
 import { syncOfflineComplaint } from '@/firebase/offlineComplaintSync'
 import { auth } from '@/firebase/services'
+import { getDocFromServer } from 'firebase/firestore'
 
 vi.mock('@/firebase/config', () => ({
   default: {
@@ -51,6 +52,7 @@ describe('Offline Queue & Sync Jurisdiction Routing Integration (Issue #251)', (
   let mockStore = new Map()
 
   beforeEach(() => {
+    getDocFromServer.mockResolvedValue({ exists: () => false })
     mockStore = new Map()
 
     const mockIDBStore = {
@@ -101,7 +103,7 @@ describe('Offline Queue & Sync Jurisdiction Routing Integration (Issue #251)', (
       }),
     }
 
-    vi.stubGlobal('window', { indexedDB: mockIDBFactory })
+    vi.stubGlobal('window', { indexedDB: mockIDBFactory, dispatchEvent: vi.fn() })
     vi.stubGlobal('indexedDB', mockIDBFactory)
   })
 

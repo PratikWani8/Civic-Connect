@@ -1,8 +1,140 @@
-import { doc, collection, runTransaction, serverTimestamp } from 'firebase/firestore'
+import {
+  doc,
+  collection,
+  getDocs,
+  query,
+  where,
+  runTransaction,
+  writeBatch,
+  arrayUnion,
+  serverTimestamp,
+} from 'firebase/firestore'
 import { db } from './services'
 import { addNotificationToBatch } from './notifications'
 import { buildComplaintEvent } from './complaintEvents'
 import { getDisplayId } from './complaintId'
+import { findNearbyActiveComplaints, parseCoordinates } from '@/utils/geo'
+
+export async function findNearbyActiveMasterTickets(
+  targetComplaint,
+  radiusMeters = 100,
+  customDb = db
+) {
+  const coords = parseCoordinates(targetComplaint)
+  if (!coords) return []
+
+  const snap = await getDocs(
+    query(
+      collection(customDb, 'issues'),
+      where('status', 'in', ['Pending', 'In Progress', 'Reopened'])
+    )
+  )
+
+  const candidates = snap.docs
+    .map((d) => ({ id: d.id, ...d.data() }))
+    .filter((item) => item.id !== targetComplaint.id)
+
+  return findNearbyActiveComplaints(coords, candidates, radiusMeters)
+}
+
+/**
+ * Merges a duplicate ticket into a master ticket using a Firestore `writeBatch`:
+ * - Appends duplicate ticketId to master ticket's `mergedTicketIds` via `arrayUnion`
+ * - Merges `upvoterUids` via `arrayUnion`
+ * - Transitions duplicate ticket status to `Merged - Duplicate` with `masterTicketId`
+ */
+export async function mergeIntoMasterTicket(
+  { duplicateTicket, masterTicket, actorUid = null },
+  customDb = db
+) {
+  if (!duplicateTicket?.id || !masterTicket?.id) {
+    throw new Error('Both duplicateTicket and masterTicket are required')
+  }
+  if (duplicateTicket.id === masterTicket.id) {
+    throw new Error('Cannot merge a ticket into itself')
+  }
+
+  const batch = writeBatch(customDb)
+  const now = serverTimestamp()
+
+  const duplicateRef = doc(customDb, 'issues', duplicateTicket.id)
+  const masterRef = doc(customDb, 'issues', masterTicket.id)
+
+  const duplicateTicketId = duplicateTicket.complaintId || duplicateTicket.id
+  const masterTicketId = masterTicket.complaintId || masterTicket.id
+
+  const duplicateUpvoters = [
+    ...(Array.isArray(duplicateTicket.upvoterUids) ? duplicateTicket.upvoterUids : []),
+    ...(Array.isArray(duplicateTicket.endorsedBy) ? duplicateTicket.endorsedBy : []),
+    ...(duplicateTicket.reportedBy ? [duplicateTicket.reportedBy] : []),
+  ].filter(Boolean)
+
+  const masterUpdates = {
+    mergedTicketIds: arrayUnion(duplicateTicketId),
+    mergedChildIds: arrayUnion(duplicateTicket.id),
+    updatedAt: now,
+  }
+  if (duplicateUpvoters.length > 0) {
+    masterUpdates.upvoterUids = arrayUnion(...duplicateUpvoters)
+  }
+
+  batch.update(masterRef, masterUpdates)
+
+  batch.update(duplicateRef, {
+    status: 'Merged - Duplicate',
+    masterTicketId: masterTicket.id,
+    masterDisplayId: masterTicketId,
+    mergedInto: masterTicketId,
+    mergedIntoId: masterTicket.id,
+    canonicalRootId: masterTicket.id,
+    mergedAt: now,
+    mergedBy: actorUid || null,
+    updatedAt: now,
+  })
+
+  const dupEventRef = doc(collection(customDb, `issues/${duplicateTicket.id}/events`))
+  batch.set(
+    dupEventRef,
+    buildComplaintEvent({
+      actorUid: actorUid || 'admin',
+      action: 'Merged into master ticket',
+      previousStatus: duplicateTicket.status || 'Pending',
+      newStatus: 'Merged - Duplicate',
+      remarks: `Merged into master ticket ${masterTicketId}`,
+    })
+  )
+
+  const masterEventRef = doc(collection(customDb, `issues/${masterTicket.id}/events`))
+  batch.set(
+    masterEventRef,
+    buildComplaintEvent({
+      actorUid: actorUid || 'admin',
+      action: 'Duplicate ticket merged',
+      previousStatus: masterTicket.status || 'Pending',
+      newStatus: masterTicket.status || 'Pending',
+      remarks: `Consolidated duplicate ticket ${duplicateTicketId}`,
+    })
+  )
+
+  if (duplicateTicket.reportedBy) {
+    addNotificationToBatch(
+      batch,
+      {
+        recipientUid: duplicateTicket.reportedBy,
+        recipientRole: 'citizen',
+        senderUid: actorUid || 'admin',
+        issueId: masterTicket.id,
+        type: 'status_update',
+        title: 'Duplicate Ticket Merged',
+        message: `Your report (${duplicateTicketId}) was linked to master ticket ${masterTicketId}. Track live progress on the master ticket.`,
+      },
+      customDb
+    )
+  }
+
+  await batch.commit()
+  return { success: true, masterTicketId, duplicateTicketId }
+}
 
 export const MAX_MERGE_TREE_DEPTH = 3
 

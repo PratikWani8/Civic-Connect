@@ -119,6 +119,19 @@ service cloud.firestore {
       allow update: if isSelf() && isValidProfileUpdate();
       allow delete: if false;
 
+      // Citizen data export audit: metadata only, scoped to the owning user.
+      match /dataExportEvents/{eventId} {
+        allow get, list: if isSelf();
+        allow create: if isSelf() &&
+                      request.resource.data.keys().hasOnly(['format', 'recordCount', 'createdAt']) &&
+                      request.resource.data.keys().hasAll(['format', 'recordCount', 'createdAt']) &&
+                      request.resource.data.format == 'json' &&
+                      request.resource.data.recordCount is int &&
+                      request.resource.data.recordCount >= 0 &&
+                      request.resource.data.recordCount <= 10000 &&
+                      request.resource.data.createdAt == request.time;
+        allow update, delete: if false;
+      }
       match /offlineComplaintReceipts/{localId} {
         function matchesUploadedComplaint() {
           let issuePath = /databases/$(database)/documents/issues/$(localId);
@@ -175,8 +188,10 @@ service cloud.firestore {
           'imageUrl', 'photos', 'audioNote', 'endorsedBy', 'endorsementCount',
           'upvotedBy', 'upvotesCount', 'createdAt', 'updatedAt',
           'wardId', 'ward', 'wardName', 'zoneName',
-          'jurisdictionMismatch', 'jurisdictionAuditRemark'
+          'jurisdictionMismatch', 'jurisdictionAuditRemark',
+          'version', 'appliedIdempotencyKeys'
         ];
+        let hasOCCMetadata = data.keys().hasAny(['version', 'appliedIdempotencyKeys']);
         // Workflow, assignment, audit and social fields may only be produced by
         // server-side/admin workflows. A reporter starts from a clean Pending doc.
         return hasValidReportRateLimit() &&
@@ -225,6 +240,13 @@ service cloud.firestore {
                data.get('endorsementCount', 0) == 0 &&
                (data.get('upvotedBy', []) is list && data.get('upvotedBy', []).size() == 0) &&
                data.get('upvotesCount', 0) == 0 &&
+               (!hasOCCMetadata ||
+                 (data.keys().hasAll(['version', 'appliedIdempotencyKeys']) &&
+                  data.version == 1 &&
+                  data.appliedIdempotencyKeys is list &&
+                  data.appliedIdempotencyKeys.size() == 1 &&
+                  data.appliedIdempotencyKeys[0] is string &&
+                  data.appliedIdempotencyKeys[0].size() <= 128)) &&
                data.createdAt == request.time &&
                data.updatedAt == request.time;
       }
@@ -235,9 +257,25 @@ service cloud.firestore {
         let changed = data.diff(previous).affectedKeys();
         let allowedFields = [
           'title', 'description', 'category', 'address',
-          'latitude', 'longitude', 'imageUrl', 'photos', 'audioNote', 'updatedAt'
+          'latitude', 'longitude', 'imageUrl', 'photos', 'audioNote', 'updatedAt',
+          'version', 'appliedIdempotencyKeys'
         ];
-        return previous.status == 'Pending' &&
+        let previousVersion = previous.get('version', 1);
+        let previousKeys = previous.get('appliedIdempotencyKeys', []);
+        let nextKeys = data.get('appliedIdempotencyKeys', []);
+        let newKeyCount = nextKeys.toSet().difference(previousKeys.toSet()).size();
+        let usesOCCMetadata = changed.hasAny(['version', 'appliedIdempotencyKeys']);
+        let validIdempotencyAppend =
+          previousKeys is list &&
+          nextKeys is list &&
+          nextKeys.size() <= 20 &&
+          nextKeys.size() == nextKeys.toSet().size() &&
+          newKeyCount == 1 &&
+          ((previousKeys.size() < 20 &&
+            nextKeys.size() == previousKeys.size() + 1 &&
+            nextKeys.hasAll(previousKeys)) ||
+           (previousKeys.size() == 20 && nextKeys.size() == 20));
+        return resource.data.status == 'Pending' &&
                data.status == 'Pending' &&
                changed.hasOnly(allowedFields) &&
                // Protected fields are strictly immutable during citizen edit
@@ -257,6 +295,10 @@ service cloud.firestore {
                data.get('zoneName', null) == previous.get('zoneName', null) &&
                data.get('jurisdictionMismatch', null) == previous.get('jurisdictionMismatch', null) &&
                data.get('jurisdictionAuditRemark', null) == previous.get('jurisdictionAuditRemark', null) &&
+               (!usesOCCMetadata ||
+                 (changed.hasAll(['version', 'appliedIdempotencyKeys']) &&
+                  data.version == previousVersion + 1 &&
+                  validIdempotencyAppend)) &&
                (!changed.hasAny(['title']) || isNonEmptyString(data.title, 200)) &&
                (!changed.hasAny(['description']) || isNonEmptyString(data.description, 2000)) &&
                (!changed.hasAny(['category']) || isNonEmptyString(data.category, 50)) &&

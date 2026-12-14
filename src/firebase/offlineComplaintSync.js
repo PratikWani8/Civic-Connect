@@ -1,3 +1,4 @@
+import { sanitizeText, sanitizeMarkdown } from '@/utils/sanitize'
 import {
   collection, doc, documentId, getDocFromServer, getDocsFromServer, limit, orderBy, query,
   runTransaction, serverTimestamp, startAt, where,
@@ -7,9 +8,11 @@ import { assertReportCooldownElapsed, writeReportRateLimit } from './reportRateL
 import { allocateComplaintId } from './complaintId'
 import { addComplaintEventToBatch } from './complaintEvents'
 import { addNotificationToBatch } from './notifications'
-import { uploadComplaintPhoto, uploadComplaintAudio, deleteComplaintEvidence } from './storage'
+import { uploadComplaintPhoto, uploadComplaintAudio, deleteComplaintEvidence, listComplaintAttemptEvidence } from './storage'
 import { getWardById } from '@/utils/wardBoundaries'
 import { resolveJurisdictionRouting } from './wardRouting'
+import { applyOptimisticMutation, generateIdempotencyKey } from '@/utils/offlineConcurrency'
+
 
 export function normalizePhotoFile(complaint) {
   const photo = complaint?.photoFile || complaint?.photoBlob
@@ -69,13 +72,62 @@ export function normalizeAudioBlob(complaint) {
   return blob
 }
 
+// A returned path is only safe to delete when it belongs to this invocation.
+// Keeping the attempt marker in the filename preserves the existing Storage rules.
+export function ownedEvidencePaths(paths, localId, attemptId) {
+  const marker = `attempt-${attemptId}-`
+  return paths.filter(path =>
+    typeof path === 'string' &&
+    ['complaint-photos', 'complaint-audio'].some(root =>
+      path.startsWith(`${root}/${localId}/${marker}`) &&
+      !path.slice(`${root}/${localId}/`.length).includes('/')
+    )
+  )
+}
+
+function referencedEvidencePaths(issue) {
+  return new Set([
+    ...(Array.isArray(issue?.photos) ? issue.photos.map(photo => photo?.path) : []),
+    issue?.audioNote?.path,
+  ].filter(Boolean))
+}
+
+async function cleanEvidence(paths, deleteEvidence) {
+  let pending = paths
+  for (let attempt = 0; attempt < 3 && pending.length > 0; attempt++) {
+    try {
+      const results = await deleteEvidence(pending)
+      pending = Array.isArray(results)
+        ? pending.filter((_, index) =>
+            results[index]?.status === 'rejected' || results[index]?.value === false
+          )
+        : []
+    } catch {
+      // Retry transient Storage errors. Deleting an already absent object is safe.
+    }
+  }
+  if (pending.length > 0) console.warn('Could not clean up complaint evidence:', pending)
+  return pending
+}
+
 export function syncOfflineComplaint(complaint, session, options = {}) {
   const { localId, userId } = complaint
+  const operationType = String(complaint?.operationType || 'create').toLowerCase()
+  const targetIssueId = complaint?.targetIssueId || complaint?.issueId || localId
   const issueRef = doc(db, 'issues', localId)
   const receiptRef = doc(db, 'users', userId, 'offlineComplaintReceipts', localId)
+  const idempotencyKey =
+    complaint?.idempotencyKey || generateIdempotencyKey(localId, operationType)
+  const expectedVersion = Number.isInteger(Number(complaint?.expectedVersion))
+    ? Number(complaint.expectedVersion)
+    : 1
   const uploadPhoto = options.uploadPhoto || uploadComplaintPhoto
   const uploadAudio = options.uploadAudio || uploadComplaintAudio
   const deleteEvidence = options.deleteEvidence || deleteComplaintEvidence
+  const listAttemptEvidence = options.listAttemptEvidence || listComplaintAttemptEvidence
+  const previousAttempts = Array.isArray(complaint.evidenceAttemptIds)
+    ? [...new Set(complaint.evidenceAttemptIds)]
+    : []
 
   function assertCurrentSession() {
     if (!session || session.uid !== userId || auth.currentUser !== session) {
@@ -86,16 +138,50 @@ export function syncOfflineComplaint(complaint, session, options = {}) {
   assertCurrentSession()
 
   return (async () => {
+    const attemptId = crypto.randomUUID()
     const uploadedArtifacts = []
     let photoUpload = null
     let audioUpload = null
 
+    async function reconcileAttempts(currentPaths = []) {
+      const candidates = [...ownedEvidencePaths(currentPaths, localId, attemptId)]
+      for (const previousId of previousAttempts) {
+        if (typeof previousId !== 'string' || !/^[\w-]{1,64}$/.test(previousId)) continue
+        const listed = await listAttemptEvidence(localId, previousId)
+        candidates.push(...ownedEvidencePaths(listed, localId, previousId))
+      }
+      if (candidates.length === 0) return
+      assertCurrentSession()
+      const winner = await getDocFromServer(issueRef)
+      assertCurrentSession()
+      const data = winner.exists() ? winner.data?.() : null
+      if (data?.reportedBy !== userId) throw new Error('Winning complaint evidence could not be verified')
+      const referenced = referencedEvidencePaths(data)
+      const unused = [...new Set(candidates)].filter(path => !referenced.has(path))
+      const pending = await cleanEvidence(unused, deleteEvidence)
+      if (pending.length > 0) throw new Error('Complaint evidence cleanup is pending retry')
+    }
+
     try {
       await ensureAppCheckToken()
 
+      // A durable receipt means this queue item was already committed. Do not
+      // upload another copy merely to discover the receipt in a transaction.
+      const existingReceipt = await getDocFromServer(receiptRef)
+      assertCurrentSession()
+      if (existingReceipt.exists()) {
+        await reconcileAttempts()
+        return
+      }
+
+      if (normalizePhotoFile(complaint) || normalizeAudioBlob(complaint)) {
+        const recorded = await options.recordAttempt?.(attemptId)
+        if (recorded === false) throw new Error('Offline evidence attempt could not be saved')
+      }
+
       const photoFile = normalizePhotoFile(complaint)
       if (photoFile) {
-        photoUpload = await uploadPhoto(photoFile, localId)
+        photoUpload = await uploadPhoto(photoFile, localId, undefined, attemptId)
         if (photoUpload?.path) {
           uploadedArtifacts.push(photoUpload.path)
         }
@@ -106,7 +192,7 @@ export function syncOfflineComplaint(complaint, session, options = {}) {
       const audioBlob = normalizeAudioBlob(complaint)
       if (audioBlob) {
         const duration = complaint.audioDuration ?? complaint.voiceNote?.durationSeconds ?? 0
-        audioUpload = await uploadAudio(audioBlob, localId, duration)
+        audioUpload = await uploadAudio(audioBlob, localId, duration, undefined, attemptId)
         if (audioUpload?.path) {
           uploadedArtifacts.push(audioUpload.path)
         }
@@ -116,7 +202,7 @@ export function syncOfflineComplaint(complaint, session, options = {}) {
     } catch (uploadError) {
       if (uploadedArtifacts.length > 0) {
         try {
-          await deleteEvidence(uploadedArtifacts)
+          await cleanEvidence(uploadedArtifacts, deleteEvidence)
         } catch (cleanupErr) {
           console.warn('Failed to clean up uploaded evidence after upload failure:', cleanupErr)
         }
@@ -137,12 +223,69 @@ export function syncOfflineComplaint(complaint, session, options = {}) {
       : null
 
     let transactionSucceeded = false
+    let replayedReceipt = false
+    let result
     try {
-      const result = await runTransaction(db, async transaction => {
+      result = await runTransaction(db, async transaction => {
+        replayedReceipt = false
         assertCurrentSession()
         const receipt = await transaction.get(receiptRef)
         assertCurrentSession()
         if (receipt.exists()) {
+          replayedReceipt = true
+          return
+        }
+
+        if (operationType === 'update') {
+          const targetRef = doc(db, 'issues', targetIssueId)
+          const currentSnapshot = await transaction.get(targetRef)
+          assertCurrentSession()
+          if (!currentSnapshot.exists()) {
+            const conflict = new Error('The complaint no longer exists on the server.')
+            conflict.code = 'VERSION_CONFLICT'
+            conflict.expectedVersion = expectedVersion
+            conflict.serverVersion = null
+            conflict.serverSnapshot = null
+            throw conflict
+          }
+
+          const currentIssue = currentSnapshot.data()
+          const mutation = complaint?.mutation || complaint?.updates || {}
+          const allowedMutationFields = new Set([
+            'title', 'description', 'category', 'address',
+            'latitude', 'longitude', 'imageUrl', 'photos', 'audioNote',
+          ])
+          const invalidFields = Object.keys(mutation).filter((field) => !allowedMutationFields.has(field))
+          if (invalidFields.length > 0) {
+            throw new Error(`Unsupported offline complaint update fields: ${invalidFields.join(', ')}`)
+          }
+
+          const result = applyOptimisticMutation(
+            currentIssue,
+            mutation,
+            { expectedVersion, idempotencyKey }
+          )
+          if (result.idempotentReplay) {
+            transaction.set(receiptRef, { createdAt: serverTimestamp() })
+            transactionSucceeded = true
+            return
+          }
+
+          transaction.update(targetRef, {
+            ...mutation,
+            version: result.document.version,
+            appliedIdempotencyKeys: result.document.appliedIdempotencyKeys,
+            updatedAt: serverTimestamp(),
+          })
+          addComplaintEventToBatch(transaction, targetIssueId, {
+            actorUid: userId,
+            action: 'Complaint edited offline',
+            previousStatus: currentIssue.status || 'Pending',
+            newStatus: currentIssue.status || 'Pending',
+            remarks: 'Citizen edits synchronized from the offline queue.',
+          })
+          // The applied idempotency key on the issue makes replay a no-op;
+          // do not create a create-only offline receipt for an update operation.
           transactionSucceeded = true
           return
         }
@@ -153,9 +296,17 @@ export function syncOfflineComplaint(complaint, session, options = {}) {
           where('reportedBy', '==', userId), orderBy(documentId()), startAt(localId), limit(1)))
         assertCurrentSession()
         if (legacy.docs[0]?.id === localId) {
-          transaction.set(receiptRef, { createdAt: serverTimestamp() })
-          transactionSucceeded = true
-          return
+          const existingSnapshot = await transaction.get(issueRef)
+          const existingKeys = existingSnapshot.exists()
+            ? existingSnapshot.data()?.appliedIdempotencyKeys || []
+            : []
+          // A replay whose idempotency key is already recorded is a safe no-op.
+          // Legacy rows without metadata are acknowledged to avoid duplicate creates.
+          if (!existingKeys.includes(idempotencyKey) || existingSnapshot.exists()) {
+            transaction.set(receiptRef, { createdAt: serverTimestamp() })
+            transactionSucceeded = true
+            return
+          }
         }
 
         const rateLimitRef = doc(db, 'reportRateLimits', userId)
@@ -192,6 +343,8 @@ export function syncOfflineComplaint(complaint, session, options = {}) {
 
         const issueData = {
           complaintId,
+          version: 1,
+          appliedIdempotencyKeys: [idempotencyKey],
           ...(complaint.localReceiptId ? { localReceiptId: complaint.localReceiptId } : {}),
           title: sanitizeText(complaint.title),
           description: sanitizeMarkdown(complaint.description),
@@ -201,6 +354,9 @@ export function syncOfflineComplaint(complaint, session, options = {}) {
           longitude: complaint.longitude ?? null,
           status: 'Pending',
           department: '',
+          slaDeadline: computeSlaDeadlineTimestamp(complaint.category, '', new Date()),
+          slaTargetHours: getSlaHoursForCategory(complaint.category),
+          isEscalated: false,
           severity: complaint.severity || 'Medium',
           priority: complaint.priority || complaint.severity || 'Medium',
           aiTriage: complaint.aiTriage ? {
@@ -253,7 +409,6 @@ export function syncOfflineComplaint(complaint, session, options = {}) {
         transaction.set(receiptRef, { createdAt: serverTimestamp() })
       })
       transactionSucceeded = true
-      return result
     } catch (error) {
       if (error.code === 'permission-denied') {
         // Rules can reject a losing concurrent commit as a receipt update before
@@ -263,18 +418,22 @@ export function syncOfflineComplaint(complaint, session, options = {}) {
         assertCurrentSession()
         if (receipt.exists()) {
           transactionSucceeded = true
-          return
+          replayedReceipt = true
         }
       }
-      throw error
-    } finally {
       if (!transactionSucceeded && uploadedArtifacts.length > 0) {
         try {
-          await deleteEvidence(uploadedArtifacts)
+          await cleanEvidence(uploadedArtifacts, deleteEvidence)
         } catch (cleanupErr) {
           console.warn('Failed to clean up uploaded evidence after transaction failure:', cleanupErr)
         }
       }
+      if (!transactionSucceeded) throw error
     }
+    // An unreadable winner or failed deletion keeps the queue item for retry.
+    if (replayedReceipt || previousAttempts.length > 0) {
+      await reconcileAttempts(replayedReceipt ? uploadedArtifacts : [])
+    }
+    return result
   })()
 }

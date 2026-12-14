@@ -5,19 +5,23 @@ const DB_VERSION = 1
 const STORE_NAME = 'pending-complaints'
 
 function notifyQueueChanged() {
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new Event('offline-queue-updated'))
+  // Queue persistence must not fail in Node tests or server-rendered contexts.
+  if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return
+
+  const EventConstructor = typeof Event === 'function' ? Event : window.Event
+  if (typeof EventConstructor === 'function') {
+    window.dispatchEvent(new EventConstructor('offline-queue-updated'))
   }
 }
 
 function openDatabase() {
   return new Promise((resolve, reject) => {
-    if (!('indexedDB' in window)) {
+    if (typeof window === 'undefined' || !window.indexedDB) {
       reject(new Error('IndexedDB is not supported'))
       return
     }
 
-    const request = indexedDB.open(DB_NAME, DB_VERSION)
+    const request = window.indexedDB.open(DB_NAME, DB_VERSION)
 
     request.onupgradeneeded = () => {
       const db = request.result
@@ -204,7 +208,7 @@ export async function getPendingComplaints(userId) {
 }
 
 // Update the sync status of an offline complaint ('pending' | 'syncing')
-export async function updateOfflineComplaintStatus(localId, syncStatus) {
+export async function updateOfflineComplaintStatus(localId, syncStatus, meta = {}) {
   const db = await openDatabase()
 
   return new Promise((resolve, reject) => {
@@ -225,6 +229,11 @@ export async function updateOfflineComplaintStatus(localId, syncStatus) {
         return
       }
       record.syncStatus = syncStatus
+      if (meta.evidenceAttemptId) {
+        record.evidenceAttemptIds = [...new Set([
+          ...(record.evidenceAttemptIds || []), meta.evidenceAttemptId,
+        ])]
+      }
       if (syncStatus === 'syncing') {
         record.syncAttemptAt = new Date().toISOString()
       }

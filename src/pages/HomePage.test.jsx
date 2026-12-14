@@ -132,4 +132,39 @@ describe('HomePage editorial hero', () => {
     expect(container.querySelector('#how-it-works')).not.toBeNull()
     expect(container.textContent).toContain('Site Footer')
   })
+
+  it('remains stable across renders without triggering location reloads or redirects', () => {
+    const reloadSpy = vi.fn()
+    const replaceSpy = vi.fn()
+    const assignSpy = vi.fn()
+    const originalLocation = window.location
+
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: {
+        ...originalLocation,
+        reload: reloadSpy,
+        replace: replaceSpy,
+        assign: assignSpy,
+      },
+    })
+
+    try {
+      renderPage()
+      mockUseAuth.mockReturnValue({
+        user: { uid: 'citizen-1', role: 'citizen' },
+      })
+      renderPage()
+
+      expect(reloadSpy).not.toHaveBeenCalled()
+      expect(replaceSpy).not.toHaveBeenCalled()
+      expect(assignSpy).not.toHaveBeenCalled()
+      expect(container.textContent).toContain('Go to Dashboard')
+    } finally {
+      Object.defineProperty(window, 'location', {
+        configurable: true,
+        value: originalLocation,
+      })
+    }
+  })
 })

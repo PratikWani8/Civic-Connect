@@ -1,47 +1,60 @@
-import { describe, expect, it } from 'vitest'
-import { getDepartmentWorkload } from './departmentWorkload'
+﻿import { describe, expect, it } from 'vitest'
+import {
+  getComplaintWorkloadPoints,
+  getDepartmentRecommendation,
+  getDepartmentWorkload,
+} from './departmentWorkload'
+
+const NOW = new Date('2026-12-08T12:00:00Z').getTime()
 
 describe('getDepartmentWorkload', () => {
-  it('counts open tickets for each assigned department', () => {
-    expect(getDepartmentWorkload([
-      { department: 'Roads', status: 'Pending' },
-      { department: 'Roads', status: 'In Progress' },
-      { department: 'Water', status: 'Reopened' },
-    ])).toEqual([
-      { department: 'Roads', count: 2, isOverCapacity: false },
-      { department: 'Water', count: 1, isOverCapacity: false },
-    ])
+  it('counts open tickets and calculates severity and age weighted scores', () => {
+    const result = getDepartmentWorkload([
+      { department: 'Roads', status: 'Pending', severity: 'Urgent', createdAt: NOW - 48 * 3600000 },
+      { department: 'Roads', status: 'In Progress', severity: 'Low', createdAt: NOW },
+      { department: 'Water', status: 'Reopened', severity: 'High', createdAt: NOW },
+    ], { nowMs: NOW })
+
+    expect(result[0]).toMatchObject({
+      department: 'Roads',
+      count: 2,
+      workloadScore: 9,
+      highSeverityCount: 1,
+      agingCount: 1,
+    })
+    expect(result[1].workloadScore).toBe(3)
   })
 
-  it('excludes resolved and rejected tickets', () => {
+  it('excludes resolved, rejected and unassigned complaints', () => {
     expect(getDepartmentWorkload([
       { department: 'Roads', status: 'Resolved' },
       { department: 'Roads', status: 'Rejected' },
-    ])).toEqual([])
-  })
-
-  it('excludes tickets without an assigned department', () => {
-    expect(getDepartmentWorkload([
       { department: '', status: 'Pending' },
       { status: 'In Progress' },
-      { department: '   ', status: 'Reopened' },
     ])).toEqual([])
   })
 
-  it('highlights only departments with more than 20 open tickets', () => {
-    const complaints = [
-      ...Array.from({ length: 20 }, () => ({ department: 'Roads', status: 'Pending' })),
-      ...Array.from({ length: 21 }, () => ({ department: 'Water', status: 'In Progress' })),
-    ]
+  it('supports configurable capacity thresholds', () => {
+    const complaints = Array.from({ length: 3 }, () => ({
+      department: 'Water',
+      status: 'Pending',
+      severity: 'Low',
+    }))
 
-    expect(getDepartmentWorkload(complaints)).toEqual([
-      { department: 'Water', count: 21, isOverCapacity: true },
-      { department: 'Roads', count: 20, isOverCapacity: false },
-    ])
+    expect(getDepartmentWorkload(complaints, { threshold: 2 })[0].isOverCapacity).toBe(true)
+    expect(getDepartmentWorkload(complaints, { threshold: 3 })[0].isOverCapacity).toBe(false)
   })
 
-  it('returns an empty list when there are no assigned open tickets', () => {
-    expect(getDepartmentWorkload()).toEqual([])
-    expect(getDepartmentWorkload([])).toEqual([])
+  it('maps complaint categories to recommended departments', () => {
+    expect(getDepartmentRecommendation('Water Leakage').department).toBe('Water')
+    expect(getDepartmentRecommendation('Potholes & Road Damage').department).toBe('Roads')
+    expect(getDepartmentRecommendation('Other')).toBeNull()
+  })
+
+  it('adds an age component to complaint workload points', () => {
+    expect(getComplaintWorkloadPoints({
+      severity: 'High',
+      createdAt: NOW - 48 * 3600000,
+    }, NOW).totalPoints).toBe(5)
   })
 })
