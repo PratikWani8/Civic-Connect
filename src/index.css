@@ -331,6 +331,32 @@ html {
   font-size: var(--accessibility-font-size, 16px);
 }
 
+/* Keep the mobile dock in its own row on pages with the municipal footer. */
+@media (width < 48rem) {
+  .app-viewport:has(> .accessibility-viewport) {
+    display: flex;
+    flex-direction: column-reverse;
+    height: 100dvh;
+  }
+
+  .app-viewport:has(> .accessibility-viewport) > .accessibility-dock {
+    position: relative;
+    flex-shrink: 0;
+  }
+
+  .accessibility-viewport {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+  }
+}
+
+html.high-contrast :is(footer, #accessibility-controls) :is(a, button),
+html.high-contrast [aria-controls="accessibility-controls"] {
+  color: black !important;
+  background-color: white !important;
+}
+
 /* High-contrast accessibility mode */
 html.high-contrast {
   color-scheme: light;

@@ -25,9 +25,10 @@ function App() {
                 <OfflineBanner />
                 <SyncStatusPill />
                 <KeyboardShortcutsModal />
-                <AccessibilityBar />
-
-                <AppRoutes />
+                <div className="app-viewport">
+                  <AccessibilityBar />
+                  <AppRoutes />
+                </div>
 
                 <Toaster
                   position="top-right"
