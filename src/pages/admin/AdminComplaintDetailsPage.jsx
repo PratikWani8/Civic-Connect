@@ -212,6 +212,7 @@ export function AdminComplaintDetailsPage() {
   const [citizen, setCitizen] = useState(null)
   const [events, setEvents] = useState([])
   const [eventsLoading, setEventsLoading] = useState(true)
+  const [departmentWorkload, setDepartmentWorkload] = useState({})
   const [eventsError, setEventsError] = useState(null)
   const [resolutionNotes, setResolutionNotes] = useState('')
   const [resolutionTemplates, setResolutionTemplates] = useState([])

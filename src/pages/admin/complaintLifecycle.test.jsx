@@ -49,6 +49,7 @@ vi.mock('firebase/firestore', () => ({
   query: (col) => col,
   where: () => ({}),
   limit: () => ({}),
+  increment: (n) => n,
   getDocs: async () => ({ empty: true, docs: [] }),
   addDoc: async (key, data) => {
     if (runtime.store.failCommit) throw runtime.store.failCommit
@@ -331,7 +332,7 @@ for (const action of actions) {
       message: expect.stringContaining(
         action.label === 'progression' ? action.to : 'Needs follow-up',
       ),
-    })])
+    }])
     expect(toast.success).toHaveBeenCalledOnce()
     if (action.reason) expect(dialog(ui.instance.render(), action)).toBeUndefined()
   })
