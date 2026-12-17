@@ -331,7 +331,7 @@ for (const action of actions) {
       message: expect.stringContaining(
         action.label === 'progression' ? action.to : 'Needs follow-up',
       ),
-    })])
+    }])
     expect(toast.success).toHaveBeenCalledOnce()
     if (action.reason) expect(dialog(ui.instance.render(), action)).toBeUndefined()
   })
