@@ -13,6 +13,8 @@ vi.mock('@/firebase/config', () => ({
 }))
 vi.mock('firebase/app', () => ({
   initializeApp: vi.fn(() => ({ name: '[DEFAULT]' })),
+  getApps: vi.fn(() => []),
+  getApp: vi.fn(() => ({ name: '[DEFAULT]' })),
 }))
 vi.mock('firebase/auth', () => ({
   getAuth: vi.fn(() => ({ currentUser: null })),
@@ -27,7 +29,20 @@ vi.mock('firebase/storage', () => ({
   connectStorageEmulator: vi.fn(),
   ref: vi.fn((_storage, path) => ({ _path: path })),
   uploadBytes: vi.fn(() => Promise.resolve({})),
+  getBytes: vi.fn(async () => new TextEncoder().encode('img-content')),
+  uploadBytesResumable: vi.fn(() => {
+    const snapshot = { bytesTransferred: 12, totalBytes: 12 }
+    return {
+      snapshot,
+      on: vi.fn((_event, onProgress, _onError, onComplete) => {
+        onProgress?.(snapshot)
+        onComplete?.()
+      }),
+    }
+  }),
   getDownloadURL: vi.fn(() => Promise.resolve('https://storage.googleapis.com/test-bucket/photo.jpg')),
+  deleteObject: vi.fn(() => Promise.resolve()),
+  listAll: vi.fn(() => Promise.resolve({ items: [] })),
 }))
 
 describe('Issue #27 Photo Evidence Attachment Specifications', () => {

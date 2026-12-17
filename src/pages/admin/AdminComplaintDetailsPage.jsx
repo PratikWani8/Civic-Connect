@@ -212,7 +212,6 @@ export function AdminComplaintDetailsPage() {
   const [citizen, setCitizen] = useState(null)
   const [events, setEvents] = useState([])
   const [eventsLoading, setEventsLoading] = useState(true)
-  const [departmentWorkload, setDepartmentWorkload] = useState({})
   const [eventsError, setEventsError] = useState(null)
   const [resolutionNotes, setResolutionNotes] = useState('')
   const [resolutionTemplates, setResolutionTemplates] = useState([])
@@ -343,6 +342,7 @@ export function AdminComplaintDetailsPage() {
   const [selectedOfficer, setSelectedOfficer] = useState(null)
   const [dispatching, setDispatching] = useState(false)
   const [expandedOfficerId, setExpandedOfficerId] = useState(null)
+  const [departmentWorkload, setDepartmentWorkload] = useState([])
 
   useEffect(() => {
     const workloadQuery = query(
@@ -351,10 +351,12 @@ export function AdminComplaintDetailsPage() {
     )
 
     const unsubscribe = onSnapshot(workloadQuery, (snapshot) => {
-      const openComplaints = snapshot.docs.map((item) => ({
-        id: item.id,
-        ...item.data(),
-      }))
+      const openComplaints = Array.isArray(snapshot?.docs)
+        ? snapshot.docs.map((item) => ({
+            id: item.id,
+            ...item.data(),
+          }))
+        : []
       setDepartmentWorkload(getDepartmentWorkload(openComplaints))
     }, (error) => {
       console.error('Department workload subscription failed:', error)
