@@ -75,6 +75,7 @@ vi.mock('@/firebase/dashboardStats', () => ({
 vi.mock('firebase/firestore', () => ({
   collection: (_db, name) => name,
   query: (col) => col,
+  where: () => ({}),
   orderBy: () => ({}),
   limit: () => ({}),
   onSnapshot: (_q, callback) => {
