@@ -32,9 +32,49 @@ service cloud.firestore {
       allow create: if isAuthenticated() &&
                     request.resource.data.reportedBy == request.auth.uid &&
                     request.resource.data.status == 'Pending';
-      allow update: if (isAuthenticated() && resource.data.reportedBy == request.auth.uid &&
-                        resource.data.status == 'Pending' &&
-                        request.resource.data.status == 'Pending') || isAdmin();
+      function isOwnerReopening() {
+        return isAuthenticated() &&
+          resource.data.reportedBy == request.auth.uid &&
+          resource.data.status == 'Resolved' &&
+          request.resource.data.status == 'Reopened' &&
+          request.resource.data.reopenReason is string &&
+          request.resource.data.reopenReason.size() > 0 &&
+          request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['status', 'reopenReason', 'reopenedAt', 'updatedAt']);
+      }
+
+      function isOwnerConfirmingResolution() {
+        return isAuthenticated() &&
+          resource.data.reportedBy == request.auth.uid &&
+          resource.data.status == 'Resolved' &&
+          request.resource.data.status == 'Resolved' &&
+          request.resource.data.resolutionVerificationStatus == 'confirmed' &&
+          request.resource.data.resolutionConfirmedBy == request.auth.uid &&
+          request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly([
+              'resolutionVerificationStatus',
+              'resolutionConfirmedAt',
+              'resolutionConfirmedBy',
+              'updatedAt'
+            ]);
+      }
+
+      function isOwnerSubmittingFeedback() {
+        return isAuthenticated() &&
+          resource.data.reportedBy == request.auth.uid &&
+          resource.data.status == 'Resolved' &&
+          request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['feedback', 'updatedAt']);
+      }
+
+      allow update: if isAdmin() ||
+        (isAuthenticated() &&
+          resource.data.reportedBy == request.auth.uid &&
+          resource.data.status == 'Pending' &&
+          request.resource.data.status == 'Pending') ||
+        isOwnerReopening() ||
+        isOwnerConfirmingResolution() ||
+        isOwnerSubmittingFeedback();
       allow delete: if isAuthenticated() && resource.data.reportedBy == request.auth.uid &&
                     resource.data.status == 'Pending';
 
@@ -42,7 +82,9 @@ service cloud.firestore {
       match /events/{eventId} {
         allow read: if isAuthenticated() &&
                     (get(/databases/$(database)/documents/issues/$(issueId)).data.reportedBy == request.auth.uid || isAdmin());
-        allow create: if isAuthenticated();
+        allow create: if isAuthenticated() &&
+                    (get(/databases/$(database)/documents/issues/$(issueId)).data.reportedBy == request.auth.uid ||
+                     isAdmin());
         allow update, delete: if false;
       }
     }

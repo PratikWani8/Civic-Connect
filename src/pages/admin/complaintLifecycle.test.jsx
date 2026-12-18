@@ -89,6 +89,10 @@ function setup(action) {
   runtime.store = createTransactionStore({ [path]: original })
   const instance = mount(action.Page)
   runtime.listeners.at(-1)(snapshot(original))
+  if (action.label === 'progression' && action.to === 'Resolved') {
+    const notes = nodes(instance.render()).find(node => node.type === 'textarea')
+    notes.props.onChange({ target: { value: 'Repair completed and verified' } })
+  }
   if (action.open) buttons(instance.render(), action.open)[0].props.onClick()
   return {
     original, instance,
@@ -228,7 +232,11 @@ for (const action of actions) {
     await ui.submit()()
     expect(runtime.store.read(path)).toEqual({
       ...ui.original, status: action.to, updatedAt: 'server-time',
-      ...(action.label === 'progression' && { resolvedAt: 'server-time' }),
+      ...(action.label === 'progression' && {
+        resolvedAt: 'server-time',
+        resolutionNotes: 'Repair completed and verified',
+        resolutionVerificationStatus: 'awaiting_citizen',
+      }),
       ...(action.label === 'reopening' && { reopenedAt: 'server-time' }),
       ...(action.reason && { [action.reason]: 'Needs follow-up' }),
     })
@@ -256,6 +264,19 @@ for (const action of actions) {
   }
 }
 
+it('rejects resolving a complaint without resolution notes', async () => {
+  const ui = setup(actions[0])
+  const notes = nodes(ui.instance.render()).find(node => node.type === 'textarea')
+  notes.props.onChange({ target: { value: '   ' } })
+
+  await ui.submit()()
+
+  expect(runtime.store.read(path)).toEqual(ui.original)
+  expect(runtime.store.history).toEqual([])
+  expect(toast.error).toHaveBeenCalledWith(
+    'Add resolution notes before marking this complaint resolved',
+  )
+})
 it('does not duplicate a progression submitted twice from the same render', async () => {
   const ui = setup({ ...actions[0], from: 'Pending', to: 'In Progress', submit: 'Mark In Progress' })
   const submit = ui.submit()

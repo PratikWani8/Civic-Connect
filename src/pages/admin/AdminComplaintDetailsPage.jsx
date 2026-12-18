@@ -7,6 +7,7 @@ import { useAuth } from '@/hooks/useAuth'
 import { logComplaintEvent } from '@/firebase/complaintEvents'
 import { getDisplayId, ensureComplaintId } from '@/firebase/complaintId'
 import { commitComplaintTransition } from '@/firebase/complaintLifecycle'
+import { uploadComplaintPhoto } from '@/firebase/storage'
 import { assignComplaintDepartment } from '@/firebase/complaintDepartment'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -74,6 +75,7 @@ export function AdminComplaintDetailsPage() {
   const [notFound, setNotFound] = useState(false)
   const [citizen, setCitizen] = useState(null)
   const [resolutionNotes, setResolutionNotes] = useState('')
+  const [uploadingEvidence, setUploadingEvidence] = useState(false)
   const isDirty = useRef(false)
   const [saving, setSaving] = useState(false)
   const transitionPending = useRef(false)
@@ -163,6 +165,10 @@ export function AdminComplaintDetailsPage() {
   const handleStatusUpdate = async () => {
     const next = nextStatus[complaint.status]
     if (!next || saving || transitionPending.current) return
+    if (next === 'Resolved' && !resolutionNotes.trim()) {
+      toast.error('Add resolution notes before marking this complaint resolved')
+      return
+    }
     transitionPending.current = true
     setSaving(true)
     try {
@@ -171,7 +177,11 @@ export function AdminComplaintDetailsPage() {
         complaint.status,
         {
           status: next,
-          ...(next === 'Resolved' && { resolvedAt: serverTimestamp() }),
+          ...(next === 'Resolved' && {
+            resolvedAt: serverTimestamp(),
+            resolutionNotes: resolutionNotes.trim(),
+            resolutionVerificationStatus: 'awaiting_citizen',
+          }),
           updatedAt: serverTimestamp(),
         },
         current => current.reportedBy ? {
@@ -273,6 +283,44 @@ export function AdminComplaintDetailsPage() {
     }
   }
 
+
+  const handleUploadResolutionEvidence = async (event) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file || uploadingEvidence) return
+
+    setUploadingEvidence(true)
+    try {
+      const uploaded = await uploadComplaintPhoto(file, `${id}/resolution`)
+      const evidence = {
+        url: uploaded.downloadUrl,
+        path: uploaded.path,
+        filename: uploaded.filename,
+        uploadedBy: actorUid,
+        uploadedAt: new Date().toISOString(),
+      }
+
+      await updateDoc(doc(db, 'issues', id), {
+        resolutionEvidence: [...(complaint.resolutionEvidence || []), evidence],
+        updatedAt: serverTimestamp(),
+      })
+
+      await logComplaintEvent(id, {
+        actorUid,
+        action: 'Resolution evidence attached',
+        previousStatus: complaint.status,
+        newStatus: complaint.status,
+        remarks: `Evidence uploaded: ${uploaded.filename}`,
+      })
+
+      toast.success('Resolution evidence uploaded')
+    } catch (err) {
+      toast.error('Failed to upload resolution evidence')
+      console.error(err)
+    } finally {
+      setUploadingEvidence(false)
+    }
+  }
   const handleSaveNotes = async () => {
     setSaving(true)
     try {
@@ -544,6 +592,49 @@ export function AdminComplaintDetailsPage() {
             </CardContent>
           </Card>
 
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Camera className="h-5 w-5 text-primary-600 dark:text-primary-400" />
+                Resolution Evidence
+              </CardTitle>
+              <CardDescription>
+                Attach photos submitted by the field worker to document completed work.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                Upload evidence (JPG or PNG, max 5 MB)
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png"
+                  onChange={handleUploadResolutionEvidence}
+                  disabled={uploadingEvidence}
+                  className="mt-2 block w-full text-sm text-gray-600 dark:text-gray-300"
+                />
+              </label>
+              {uploadingEvidence && (
+                <p className="text-sm text-gray-500 dark:text-gray-400">Uploading evidence...</p>
+              )}
+              {(complaint.resolutionEvidence || []).map((item, index) => (
+                <a
+                  key={`${item.path || item.url}-${index}`}
+                  href={item.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex items-center gap-2 text-sm text-primary-600 hover:underline dark:text-primary-400"
+                >
+                  <Camera className="h-4 w-4 shrink-0" />
+                  {item.filename || `Evidence ${index + 1}`}
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              ))}
+              {!complaint.resolutionEvidence?.length && (
+                <p className="text-sm text-gray-400 dark:text-gray-500">No resolution evidence attached yet.</p>
+              )}
+            </CardContent>
+          </Card>
           {complaint.feedback ? (
             <Card className="border-amber-200 dark:border-amber-900/50">
               <CardHeader>

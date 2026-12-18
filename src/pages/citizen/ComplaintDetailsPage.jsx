@@ -94,6 +94,7 @@ export function ComplaintDetailsPage() {
   const [ratingHover, setRatingHover] = useState(0)
   const [feedbackComment, setFeedbackComment] = useState('')
   const [submittingFeedback, setSubmittingFeedback] = useState(false)
+  const [confirmingResolution, setConfirmingResolution] = useState(false)
   const [saving, setSaving] = useState(false)
   const [zoomOpen, setZoomOpen] = useState(false)
   const [zoomScale, setZoomScale] = useState(1)
@@ -260,7 +261,37 @@ export function ComplaintDetailsPage() {
     }
   }
 
+
+  const handleConfirmResolution = async () => {
+    if (confirmingResolution || !user?.uid) return
+    if (complaint.reportedBy !== user.uid || complaint.status !== 'Resolved') {
+      toast.error('You are not allowed to confirm this resolution')
+      return
+    }
+    if (complaint.resolutionVerificationStatus === 'confirmed') return
+
+    setConfirmingResolution(true)
+    try {
+      await updateDoc(doc(db, 'issues', id), {
+        resolutionVerificationStatus: 'confirmed',
+        resolutionConfirmedAt: serverTimestamp(),
+        resolutionConfirmedBy: user.uid,
+        updatedAt: serverTimestamp(),
+      })
+
+      toast.success('Resolution confirmed. Thank you!')
+    } catch (err) {
+      toast.error('Failed to confirm resolution')
+      console.error(err)
+    } finally {
+      setConfirmingResolution(false)
+    }
+  }
   const handleSubmitFeedback = async () => {
+    if (complaint.reportedBy !== user?.uid) {
+      toast.error('Only the complaint owner can submit feedback')
+      return
+    }
     if (rating < 1 || rating > 5) {
       toast.error('Please select a star rating from 1 to 5')
       return
@@ -464,6 +495,31 @@ export function ComplaintDetailsPage() {
             </Card>
           </motion.div>
 
+          {complaint.status === 'Resolved' && (
+            <Card className="border-primary-200 dark:border-primary-900/50">
+              <CardHeader>
+                <CardTitle className="text-base">Resolution Verification</CardTitle>
+                <CardDescription>
+                  Please confirm whether the reported issue has actually been fixed.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {complaint.resolutionVerificationStatus === 'confirmed' ? (
+                  <Badge variant="success">Resolution confirmed</Badge>
+                ) : (
+                  <>
+                    <Badge variant="warning">Awaiting your confirmation</Badge>
+                    <Button
+                      onClick={handleConfirmResolution}
+                      disabled={confirmingResolution || complaint.reportedBy !== user?.uid}
+                    >
+                      {confirmingResolution ? 'Confirming...' : 'Confirm Resolution'}
+                    </Button>
+                  </>
+                )}
+              </CardContent>
+            </Card>
+          )}
           {complaint.status === 'Resolved' && (
             <motion.div
               initial={{ opacity: 0, y: 12 }}
