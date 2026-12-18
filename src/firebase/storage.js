@@ -288,7 +288,7 @@ export async function uploadComplaintPhoto(
     throw new Error('A valid complaint ID is required for photo upload.')
   }
 
-  const validation = validateComplaintPhoto(file)
+  const validation = await validateComplaintPhotoIntegrity(file)
   if (!validation.valid) {
     throw new Error(validation.error)
   }
