@@ -7,26 +7,10 @@ import { syncOfflineComplaint } from '@/firebase/offlineComplaintSync'
 import { auth } from '@/firebase/services'
 import { getDocFromServer } from 'firebase/firestore'
 
-vi.mock('@/firebase/config', () => ({
-  default: {
-    apiKey: 'mock-key',
-    authDomain: 'test.firebaseapp.com',
-    projectId: 'demo-test',
-  },
-}))
-
-vi.mock('firebase/app', () => ({
-  initializeApp: vi.fn(() => ({})),
-}))
-
-vi.mock('firebase/auth', () => ({
-  getAuth: vi.fn(() => ({ currentUser: null })),
-  connectAuthEmulator: vi.fn(),
-}))
-
-vi.mock('firebase/storage', () => ({
-  getStorage: vi.fn(() => ({})),
-  connectStorageEmulator: vi.fn(),
+vi.mock('@/firebase/services', () => ({
+  auth: { currentUser: null },
+  db: {},
+  ensureAppCheckToken: vi.fn(),
 }))
 
 vi.mock('firebase/firestore', () => {
@@ -41,6 +25,7 @@ vi.mock('firebase/firestore', () => {
     orderBy: vi.fn(),
     startAt: vi.fn(),
     limit: vi.fn(),
+    Timestamp: { fromDate: date => ({ seconds: Math.floor(date.getTime() / 1000) }) },
     serverTimestamp: vi.fn(() => ({ _methodName: 'serverTimestamp' })),
     runTransaction: vi.fn(),
     getDocFromServer: vi.fn(),
@@ -234,20 +219,18 @@ describe('Offline Queue & Sync Jurisdiction Routing Integration (Issue #251)', (
       longitude: 77.209,
     }
 
-    try {
-      await syncOfflineComplaint(complaintToSync, session, {
-        uploadPhoto: vi.fn(),
-        uploadAudio: vi.fn(),
-        deleteEvidence: vi.fn(),
-      })
-    } catch (e) {
-      console.error('sync error in test:', e)
-    }
+    await syncOfflineComplaint(complaintToSync, session, {
+      uploadPhoto: vi.fn(),
+      uploadAudio: vi.fn(),
+      deleteEvidence: vi.fn(),
+    })
 
     expect(writtenDocData).not.toBeNull()
     expect(writtenDocData.wardId).toBe('WARD-01')
     expect(writtenDocData.ward).toBe('WARD-01')
     expect(writtenDocData.zoneName).toBe('New Delhi Central Zone (Zone A)')
     expect(writtenDocData.status).toBe('Pending')
+    expect(writtenDocData.slaDeadline.seconds).toBeGreaterThan(0)
+    expect(writtenDocData.slaTargetHours).toBeGreaterThan(0)
   })
 })

@@ -61,15 +61,6 @@ vi.mock('@/utils/offlineQueue', () => ({
   updateOfflineComplaintStatus: async () => true,
 }))
 vi.mock('@/utils/offlineSyncQueue', () => ({
-  SYNC_STATES: { SYNCING: 'syncing', FAILED: 'failed' },
-  calculateBackoffMs: vi.fn(() => 1000),
-  getPendingSubmissionsForSync: vi.fn(async () => []),
-  getQueuedSubmissions: vi.fn(async () => []),
-  registerBackgroundSync: vi.fn(),
-  removeSyncedSubmission: vi.fn(),
-  updateSubmissionState: vi.fn(async () => true),
-}))
-vi.mock('@/utils/offlineSyncQueue', () => ({
   SYNC_STATES: { QUEUED: 'queued', SYNCING: 'syncing', FAILED: 'failed' },
   calculateBackoffMs: vi.fn(() => 2000),
   getPendingSubmissionsForSync: vi.fn(async () => []),
@@ -112,6 +103,7 @@ vi.mock('firebase/firestore', () => ({
     data: () => runtime.store.read(key),
   }),
   runTransaction: (...args) => runtime.store.runTransaction(...args),
+  Timestamp: { fromDate: date => ({ seconds: Math.floor(date.getTime() / 1000) }) },
   serverTimestamp: () => 'server-time',
 }))
 

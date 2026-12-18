@@ -77,14 +77,6 @@ vi.mock('@/components/common/ComplaintLocationMap', () => ({
   ComplaintLocationMap: () => <div data-testid="mock-location-map" />,
 }))
 
-vi.mock('@/components/citizen/ResolutionFeedback', () => ({
-  ResolutionFeedback: ({ issueId, feedback }) => (
-    <div data-testid="mock-resolution-feedback">
-      {feedback ? 'Feedback Submitted' : <button type="button">Leave feedback</button>}
-    </div>
-  ),
-}))
-
 vi.mock('firebase/firestore', () => ({
   doc: vi.fn((_db, coll, id) => `${coll}/${id}`),
   collection: vi.fn((_db, name) => name),

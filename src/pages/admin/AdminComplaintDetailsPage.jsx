@@ -341,6 +341,7 @@ export function AdminComplaintDetailsPage() {
   const [dispatchError, setDispatchError] = useState(null)
   const [selectedOfficer, setSelectedOfficer] = useState(null)
   const [dispatching, setDispatching] = useState(false)
+  const [departmentWorkload, setDepartmentWorkload] = useState([])
   const [expandedOfficerId, setExpandedOfficerId] = useState(null)
 
   useEffect(() => {

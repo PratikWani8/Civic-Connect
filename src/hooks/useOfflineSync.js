@@ -16,6 +16,7 @@ import {
 
 export function useOfflineSync() {
   const { user } = useAuth()
+  const isMountedRef = useRef(true)
   const syncingRef = useRef(null)
   const retryTimerRef = useRef(null)
   const [pendingCount, setPendingCount] = useState(0)
@@ -150,7 +151,7 @@ export function useOfflineSync() {
               .filter((item) => item.syncState === SYNC_STATES.FAILED && item.nextRetryAt > Date.now())
               .map((item) => item.nextRetryAt - Date.now())
 
-            if (nextRetryTimes.length > 0 && navigator.onLine) {
+            if (nextRetryTimes.length > 0 && navigator.onLine && isMountedRef.current && auth.currentUser === session) {
               const soonestDelay = Math.max(1000, Math.min(...nextRetryTimes))
               retryTimerRef.current = setTimeout(() => {
                 syncComplaints()
@@ -181,7 +182,6 @@ export function useOfflineSync() {
 
   useEffect(() => {
     isMountedRef.current = true
-    syncComplaintsRef.current = syncComplaints
 
     const runSafely = (action, label) => {
       Promise.resolve(action()).catch((error) => {
@@ -213,10 +213,6 @@ export function useOfflineSync() {
       window.removeEventListener('online', handleOnline)
       window.removeEventListener('offline', handleOffline)
       window.removeEventListener('offline-queue-updated', handleQueueChange)
-      if (retryTimerRef.current) {
-        clearTimeout(retryTimerRef.current)
-        retryTimerRef.current = null
-      }
     }
   }, [refreshQueue, syncComplaints, clearRetryTimer])
 

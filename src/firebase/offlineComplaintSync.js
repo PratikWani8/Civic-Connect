@@ -1,3 +1,4 @@
+import { computeSlaDeadlineTimestamp, getSlaHoursForCategory } from '@/config/slaRules'
 import { sanitizeText, sanitizeMarkdown } from '@/utils/sanitize'
 import {
   collection, doc, documentId, getDocFromServer, getDocsFromServer, limit, orderBy, query,

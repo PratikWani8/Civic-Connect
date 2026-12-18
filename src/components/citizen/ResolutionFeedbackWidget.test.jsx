@@ -2,7 +2,7 @@
 
 import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
 
 import { ResolutionFeedbackWidget } from './ResolutionFeedbackWidget'
@@ -22,6 +22,32 @@ afterEach(() => {
 })
 
 describe('ResolutionFeedbackWidget (Issue #162)', () => {
+  it('restores focus to the survey trigger on Escape', async () => {
+    render(<ResolutionFeedbackWidget issueId="issue-1" title="Road repair" />)
+    const trigger = screen.getByRole('button', { name: 'Share feedback' })
+    trigger.focus()
+    fireEvent.click(trigger)
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    await waitFor(() => expect(trigger).toHaveFocus())
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('retains the rating and tags after a failed submission and permits retry', async () => {
+    submitResolutionFeedback.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce()
+    render(<ResolutionFeedbackWidget issueId="issue-1" title="Road repair" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Share feedback' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Satisfied' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Prompt' }))
+    const submit = screen.getByRole('button', { name: 'Submit feedback' })
+    fireEvent.click(submit)
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Satisfied' })).toBeChecked()
+    expect(screen.getByRole('button', { name: 'Prompt' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(submit)
+    expect(await screen.findByTestId('resolution-feedback-stamp')).toBeInTheDocument()
+    expect(submitResolutionFeedback.mock.calls[1]).toEqual(submitResolutionFeedback.mock.calls[0])
+  })
+
   it('opens the survey with the three satisfaction choices and quick tags', async () => {
     render(<ResolutionFeedbackWidget issueId="issue-1" title="Road repair" />)
 
@@ -69,6 +95,8 @@ describe('ResolutionFeedbackWidget (Issue #162)', () => {
       voice: null,
     })
 
+    fireEvent.submit(screen.getByRole('dialog').querySelector('form'))
+    expect(submitResolutionFeedback).toHaveBeenCalledTimes(1)
     await act(async () => resolveSubmission())
     expect(await screen.findByTestId('resolution-feedback-stamp')).toHaveTextContent(
       'Partially Satisfied'
