@@ -3,7 +3,11 @@ import { Skeleton } from '@/components/ui/skeleton'
 
 export function ComplaintCardSkeleton() {
   return (
-    <Card aria-hidden="true">
+    <Card
+      role="status"
+      aria-busy="true"
+      aria-label="Loading complaint"
+    >
       <CardContent className="p-5 space-y-4">
         <div className="flex items-center gap-2">
           <Skeleton className="h-3 w-24" />
