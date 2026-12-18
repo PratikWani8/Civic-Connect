@@ -105,6 +105,65 @@ export async function saveOfflineDraftWithIdb(payload) {
 /**
  * Retrieves pending offline drafts from `idb-keyval` in FIFO order.
  */
+/**
+ * Saves or updates an incomplete complaint draft.
+ */
+export async function saveComplaintDraft(payload) {
+  if (!payload?.userId) {
+    throw new Error('A signed-in user is required to save a complaint draft.')
+  }
+
+  const existing = payload.localId
+    ? (await getOfflineDraftsWithIdb(payload.userId)).find(
+        (item) => item.localId === payload.localId &&
+          (item.isDraft === true || item.recordType === 'draft')
+      )
+    : null
+
+  const now = new Date()
+  const localId = existing?.localId || payload.localId ||
+    (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `draft-${Date.now()}-${Math.random().toString(16).slice(2)}`)
+
+  const photo = payload.photoFile
+    ? await compressImageForOffline(payload.photoFile)
+    : (payload.photoBlob ?? existing?.photoBlob ?? null)
+
+  const record = {
+    ...existing,
+    ...payload,
+    localId,
+    recordType: 'draft',
+    isDraft: true,
+    photoBlob: photo,
+    photoFile: photo,
+    photoName: photo?.name || payload.photoName || null,
+    photoType: photo?.type || payload.photoType || null,
+    voiceNote: payload.voiceNote
+      ? { ...payload.voiceNote, blob: payload.voiceNote.blob || null }
+      : (payload.voiceNote === null ? null : existing?.voiceNote || null),
+    createdAt: existing?.createdAt || now.toISOString(),
+    updatedAt: now.toISOString(),
+  }
+
+  await set(localId, record, IDB_DRAFT_STORE)
+
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new CustomEvent(QUEUE_CHANGE_EVENT))
+  }
+
+  return record
+}
+
+/**
+ * Returns only incomplete saved complaint drafts.
+ */
+export async function getSavedComplaintDrafts(userId = null) {
+  const records = await getOfflineDraftsWithIdb(userId)
+  return records.filter((item) => item.isDraft === true || item.recordType === 'draft')
+}
+
 export async function getOfflineDraftsWithIdb(userId = null) {
   try {
     const allEntries = await entries(IDB_DRAFT_STORE)
@@ -120,6 +179,10 @@ export async function getOfflineDraftsWithIdb(userId = null) {
 export async function removeOfflineDraftWithIdb(localId) {
   if (!localId) return
   await del(localId, IDB_DRAFT_STORE)
+
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new CustomEvent(QUEUE_CHANGE_EVENT))
+  }
 }
 
 /**
@@ -131,7 +194,10 @@ export async function processOfflineDraftQueue(session) {
     return { syncedCount: 0, syncedReceipts: [] }
   }
 
-  const pending = await getOfflineDraftsWithIdb(session.uid)
+  // Incomplete drafts must never be automatically submitted.
+  const pending = (await getOfflineDraftsWithIdb(session.uid)).filter(
+    (item) => item.isDraft !== true && item.recordType !== 'draft'
+  )
   const syncedReceipts = []
 
   for (const draft of pending) {

@@ -39,7 +39,7 @@ vi.mock('@/utils/syncLock', () => ({
 }))
 
 vi.mock('@/utils/offlineQueue', () => ({
-  getOfflineComplaintCount: vi.fn(async () => runtime.legacyCount + runtime.submissions.size),
+  getOfflineComplaintCount: vi.fn(async () => runtime.legacyCount),
   getPendingComplaints: vi.fn(async () => []),
   markComplaintSyncing: vi.fn(),
   markComplaintPending: vi.fn(),
@@ -54,6 +54,7 @@ vi.mock('@/utils/offlineSyncQueue', () => {
   })
 
   return {
+    QUEUE_CHANGE_EVENT: 'civic-offline-queue-changed',
     SYNC_STATES,
     calculateBackoffMs: (retryCount = 0, baseMs = 2000, maxMs = 300000) =>
       Math.min(maxMs, baseMs * Math.pow(2, Math.max(0, Number(retryCount) || 0))),

@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => {
 
 vi.mock('react-router-dom', () => ({
   useNavigate: () => mocks.navigate,
+  useSearchParams: () => [new URLSearchParams()],
   Link: ({ children, to }) => <a href={to}>{children}</a>,
 }))
 
@@ -38,6 +39,9 @@ vi.mock('@/utils/offlineSyncQueue', () => ({
 }))
 
 vi.mock('@/utils/idbOfflineDrafts', () => ({
+  saveComplaintDraft: vi.fn(async (payload) => ({ localId: payload.localId || 'test-draft-id' })),
+  getSavedComplaintDrafts: vi.fn(async () => []),
+  removeOfflineDraftWithIdb: vi.fn(async () => {}),
   saveOfflineDraftWithIdb: mocks.enqueueOfflineSubmission,
   listOfflineDraftsWithIdb: vi.fn(async () => []),
   countOfflineDraftsWithIdb: vi.fn(async () => 0),
