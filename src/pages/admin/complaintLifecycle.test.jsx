@@ -25,6 +25,10 @@ vi.mock('react', async original => ({
 vi.mock('react-router-dom', () => ({ useParams: () => ({ id: 'legacy' }), useNavigate: () => vi.fn() }))
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { uid: 'citizen-1' } }) }))
 vi.mock('@/firebase/services', () => ({ db: {}, auth: runtime.auth }))
+vi.mock('@/firebase/adminAudit', () => ({
+  logAdminAudit: vi.fn().mockResolvedValue(undefined),
+  subscribeToAdminAudit: () => vi.fn(),
+}))
 vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: vi.fn() } }))
 vi.mock('firebase/firestore', () => ({
   doc: (ref, ...parts) => parts.length ? parts.join('/') : ref + '/' + ++runtime.notificationId,

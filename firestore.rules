@@ -39,6 +39,16 @@ service cloud.firestore {
                     resource.data.status == 'Pending';
 
       // Immutable event audit trail sub-collection
+      // Immutable administrative audit trail.
+      match /adminAudit/{auditId} {
+        allow read: if isAdmin();
+        allow create: if isAdmin() &&
+                      request.resource.data.actorId == request.auth.uid &&
+                      request.resource.data.actorRole == 'admin' &&
+                      request.resource.data.complaintId == issueId;
+        allow update, delete: if false;
+      }
+
       match /events/{eventId} {
         allow read: if isAuthenticated() &&
                     (get(/databases/$(database)/documents/issues/$(issueId)).data.reportedBy == request.auth.uid || isAdmin());

@@ -5,6 +5,7 @@ import { doc, onSnapshot, updateDoc, serverTimestamp, getDoc } from 'firebase/fi
 import { auth, db } from '@/firebase/services'
 import { useAuth } from '@/hooks/useAuth'
 import { logComplaintEvent } from '@/firebase/complaintEvents'
+import { logAdminAudit, subscribeToAdminAudit } from '@/firebase/adminAudit'
 import { getDisplayId, ensureComplaintId } from '@/firebase/complaintId'
 import { commitComplaintTransition } from '@/firebase/complaintLifecycle'
 import { assignComplaintDepartment } from '@/firebase/complaintDepartment'
@@ -70,6 +71,8 @@ export function AdminComplaintDetailsPage() {
   }
   const actorUid = authUser?.uid || auth?.currentUser?.uid || null
   const [complaint, setComplaint] = useState(null)
+  const [auditEntries, setAuditEntries] = useState([])
+  const [auditError, setAuditError] = useState(false)
   const [loading, setLoading] = useState(true)
   const [notFound, setNotFound] = useState(false)
   const [citizen, setCitizen] = useState(null)
@@ -160,6 +163,26 @@ export function AdminComplaintDetailsPage() {
     }
   }, [id, backfillRetry])
 
+  useEffect(() => {
+    if (!id || !actorUid) return undefined
+
+    setAuditError(false)
+
+    const unsubscribe = subscribeToAdminAudit(
+      id,
+      entries => {
+        setAuditEntries(entries)
+        setAuditError(false)
+      },
+      error => {
+        console.error('Admin audit history error:', error)
+        setAuditError(true)
+      }
+    )
+
+    return unsubscribe
+  }, [id, actorUid])
+
   const handleStatusUpdate = async () => {
     const next = nextStatus[complaint.status]
     if (!next || saving || transitionPending.current) return
@@ -195,6 +218,14 @@ export function AdminComplaintDetailsPage() {
           remarks: `Status updated to ${next}`,
         })
       )
+      await logAdminAudit({
+        complaintId: id,
+        actorId: actorUid,
+        actionType: 'STATUS_CHANGED',
+        previousValue: complaint.status,
+        newValue: next,
+        remarks: `Status updated to ${next}`,
+      })
       toast.success(`Status updated to "${next}"`)
     } catch (err) {
       toast.error('Failed to update status')
@@ -245,6 +276,14 @@ export function AdminComplaintDetailsPage() {
           remarks: reason,
         })
       )
+      await logAdminAudit({
+        complaintId: id,
+        actorId: actorUid,
+        actionType: 'COMPLAINT_REJECTED',
+        previousValue: complaint.status,
+        newValue: 'Rejected',
+        remarks: reason,
+      })
       toast.success('Complaint rejected')
       setRejectOpen(false)
       setRejectReason('')
@@ -263,7 +302,17 @@ export function AdminComplaintDetailsPage() {
     setSaving(true)
     try {
       const changed = await assignComplaintDepartment(id, val, actorUid)
-      if (changed) toast.success(`Department assigned: ${val}`)
+      if (changed) {
+        await logAdminAudit({
+          complaintId: id,
+          actorId: actorUid,
+          actionType: 'DEPARTMENT_ASSIGNED',
+          previousValue: complaint.department || null,
+          newValue: val,
+          remarks: `Department changed to ${val}`,
+        })
+        toast.success(`Department assigned: ${val}`)
+      }
     } catch (err) {
       toast.error('Failed to assign department')
       console.error(err)
