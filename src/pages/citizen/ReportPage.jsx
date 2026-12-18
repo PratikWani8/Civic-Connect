@@ -506,7 +506,9 @@ export function ReportPage() {
               ...(upvoteResult?.upvotesCount !== undefined ? { upvotesCount: upvoteResult.upvotesCount } : {}),
               ...(upvoteResult?.upvoterUids !== undefined ? { upvoterUids: upvoteResult.upvoterUids } : {}),
               endorsementCount: endorseResult?.endorsementCount ?? c.endorsementCount,
-              endorsedBy: Array.from(new Set([...(c.endorsedBy || []), user.uid])),
+              endorsedBy: Array.isArray(endorseResult?.endorsedBy)
+                ? endorseResult.endorsedBy
+                : Array.from(new Set([...(c.endorsedBy || []), user.uid])),
             }
           : c)
       )

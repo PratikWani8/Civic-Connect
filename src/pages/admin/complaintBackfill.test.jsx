@@ -36,6 +36,7 @@ vi.mock('firebase/firestore', () => ({
   },
   getDoc: async () => ({ exists: () => false }),
   serverTimestamp: vi.fn(), collection: vi.fn(), addDoc: vi.fn(),
+  query: vi.fn(), where: vi.fn(), increment: (n) => n,
 }))
 vi.mock('@/contexts/LanguageContext', () => ({
   useLanguage: () => ({

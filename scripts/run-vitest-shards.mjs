@@ -18,7 +18,7 @@ function collectTests(directory) {
   return found
 }
 
-const files = collectTests(root)
+const files = collectTests(join(root, 'src'))
   .sort((a, b) => statSync(b).size - statSync(a).size)
 
 if (files.length === 0) {

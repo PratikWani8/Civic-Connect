@@ -17,6 +17,8 @@ vi.mock('@/firebase/config', () => ({
 
 vi.mock('firebase/app', () => ({
   initializeApp: vi.fn(() => ({})),
+  getApps: vi.fn(() => []),
+  getApp: vi.fn(() => ({})),
 }))
 
 vi.mock('firebase/auth', () => ({
@@ -42,6 +44,7 @@ vi.mock('firebase/firestore', () => {
     startAt: vi.fn(),
     limit: vi.fn(),
     serverTimestamp: vi.fn(() => ({ _methodName: 'serverTimestamp' })),
+    Timestamp: { fromDate: vi.fn((d) => ({ toDate: () => d })) },
     runTransaction: vi.fn(),
     getDocFromServer: vi.fn(),
     getDocsFromServer: vi.fn(() => Promise.resolve({ docs: [] })),

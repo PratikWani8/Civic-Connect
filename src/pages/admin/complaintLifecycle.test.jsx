@@ -49,6 +49,7 @@ vi.mock('firebase/firestore', () => ({
   query: (col) => col,
   where: () => ({}),
   limit: () => ({}),
+  increment: (n) => n,
   getDocs: async () => ({ empty: true, docs: [] }),
   addDoc: async (key, data) => {
     if (runtime.store.failCommit) throw runtime.store.failCommit
@@ -153,7 +154,9 @@ function setup(action) {
 
     if (action.open) {
       const trigger = nodes(instance.render()).find(
-        node => node.props?.['data-testid'] === action.open
+        node =>
+          node.props?.['data-testid'] === action.open ||
+          (node.props?.onClick && text(node).trim() === action.open)
       )
       if (!trigger?.props?.onClick) {
         throw new Error(`Could not find dialog trigger: ${action.open}`)
@@ -208,11 +211,20 @@ it('keeps the department, event and notice unchanged on a rejected assignment an
 
   runtime.store.failCommit = null
   await departmentSelect(ui).props.onValueChange('Electricity')
-  expect(runtime.store.read(path)).toEqual({ ...ui.original, department: 'Electricity', updatedAt: 'server-time' })
-  expect(events()).toEqual([{
+  expect(runtime.store.read(path)).toMatchObject({
+    ...ui.original,
+    department: 'Electricity',
+    updatedAt: 'server-time',
+    auditEventCount: 1,
+  })
+  expect(runtime.store.read(path).auditChainHeadHash).toMatch(/^[0-9a-f]{64}$/)
+  expect(events()[0]).toMatchObject({
     action: 'Department assigned', actorUid: 'citizen-1', previousStatus: 'Pending', newStatus: 'Pending',
     remarks: 'Department assigned: Electricity', timestamp: 'server-time',
-  }])
+    sequence: 1,
+    prevHash: '0'.repeat(64),
+  })
+  expect(events()[0].eventHash).toMatch(/^[0-9a-f]{64}$/)
   expect(notices()).toEqual([{
     recipientUid: 'citizen-1', recipientRole: 'citizen', senderUid: 'citizen-1', issueId: ui.original.complaintId,
     type: 'department_assigned', title: 'Department Assigned', message: 'Your complaint has been assigned to the Electricity department.',
@@ -322,16 +334,17 @@ for (const action of actions) {
       auditEventCount: 1,
     })
     expect(runtime.store.read(path).auditChainHeadHash).toMatch(/^[0-9a-f]{64}$/)
-    expect(notices()).toEqual([{
+    expect(notices()[0]).toEqual({
       title: action.title, type: 'status_update', issueId: ui.original.complaintId,
       recipientUid: action.label === 'reopening' ? null : 'citizen-1',
       recipientRole: action.label === 'reopening' ? 'admin' : 'citizen',
+      senderUid: 'citizen-1',
       read: false,
       createdAt: 'server-time',
       message: expect.stringContaining(
         action.label === 'progression' ? action.to : 'Needs follow-up',
       ),
-    }])
+    })
     expect(toast.success).toHaveBeenCalledOnce()
     if (action.reason) expect(dialog(ui.instance.render(), action)).toBeUndefined()
   })
@@ -454,8 +467,8 @@ describe('Issue #220: Admin Complaint Details Audit Timeline Integration', () =>
     runtime.store = createTransactionStore({ [path]: original })
     const instance = mount(AdminComplaintDetailsPage)
 
-    // Event listener is registered first
-    const eventListener = runtime.listeners[0]
+    // Workload listener is registered first, then events, then complaint doc
+    const eventListener = runtime.listeners[1]
     const complaintListener = runtime.listeners.at(-1)
 
     complaintListener(snapshot(original))

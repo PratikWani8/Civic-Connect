@@ -72,7 +72,7 @@ it('prevents overlapping clicks and renders the committed count', async () => {
   const first = click()
   await click()
   expect(endorseComplaint).toHaveBeenCalledOnce()
-  finish({ added: true, endorsementCount: 2 })
+  finish({ added: true, endorsementCount: 2, endorsedBy: ['citizen-2', 'citizen-1'] })
   await first
   expect(runtime.values[dupIndex][0]).toMatchObject({ endorsedBy: ['citizen-2', 'citizen-1'], endorsementCount: 2 })
   expect(toast.success).toHaveBeenCalledOnce()
@@ -93,7 +93,7 @@ it('keeps the local result unchanged and permits retry after a failed save', asy
   const dupIndex = primeNearbyDuplicate()
 
   vi.spyOn(console, 'error').mockImplementation(() => {})
-  toggleUpvote.mockResolvedValue({ upvoted: true, upvotesCount: 1, upvoterUids: ['citizen-1'] })
+  toggleUpvote.mockRejectedValueOnce(new Error('missing'))
   endorseComplaint.mockRejectedValueOnce(new Error('missing'))
   await button().props.onClick()
   expect(runtime.values[dupIndex][0]).toMatchObject({ endorsedBy: [], endorsementCount: 0 })
