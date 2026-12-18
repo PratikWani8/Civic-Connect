@@ -100,3 +100,42 @@ self.addEventListener('notificationclick', (event) => {
     })
   )
 })
+// Dedicated Firebase Cloud Messaging service worker (registered under /firebase-cloud-messaging-push-scope).
+// Offline PWA caching and root navigation are handled separately by /sw.js so the two workers never compete for '/'.
+function isLegacyRootScope() {
+  try {
+    return new URL(self.registration.scope).pathname === '/'
+  } catch {
+    return false
+  }
+}
+
+self.addEventListener('install', () => {
+  // Only skip waiting if an older cached client erroneously registered this worker at root scope '/'.
+  if (isLegacyRootScope()) {
+    self.skipWaiting()
+  }
+})
+
+self.addEventListener('activate', (event) => {
+  if (!isLegacyRootScope()) return
+
+  event.waitUntil(
+    (async () => {
+      const keys = await caches.keys()
+      await Promise.all(
+        keys
+          .filter(
+            (key) =>
+              key.startsWith('civic-connect-app-') ||
+              key.startsWith('civic-connect-runtime-')
+          )
+          .map((key) => caches.delete(key))
+      )
+      // Do not unregister if /sw.js is already installing or waiting on the root scope.
+      if (!self.registration.waiting && !self.registration.installing) {
+        await self.registration.unregister()
+      }
+    })()
+  )
+})

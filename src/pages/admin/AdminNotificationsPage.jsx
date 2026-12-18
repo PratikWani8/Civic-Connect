@@ -1,21 +1,27 @@
-import { useState, useEffect } from 'react'
+
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Bell } from 'lucide-react'
-import { collection, query, where, onSnapshot, doc, writeBatch, getDocs, limit } from 'firebase/firestore'
+import {
+  collection,
+  query,
+  where,
+  onSnapshot,
+  getDocs,
+  limit,
+} from 'firebase/firestore'
 import { db } from '@/firebase/services'
+import { useLanguage } from '@/contexts/LanguageContext'
 import { PageHeader } from '@/components/common/PageHeader'
 import { Card, CardContent } from '@/components/ui/card'
-
-function formatTime(ts) {
-  if (!ts?.toDate) return ''
-  const d = ts.toDate()
-  const now = new Date()
-  const diff = now - d
-  if (diff < 60000) return 'Just now'
-  if (diff < 3600000) return `${Math.floor(diff / 60000)}m ago`
-  if (diff < 86400000) return `${Math.floor(diff / 3600000)}h ago`
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
-}
+import { formatRelativeTime } from '@/utils/relativeTime'
+import { useAuth } from '@/hooks/useAuth'
+import {
+  applyAdminReceipts,
+  subscribeAdminReceipts,
+  markAdminNotificationsAsRead,
+  acknowledgeAdminNotification,
+} from '@/firebase/notifications'
 
 function sortByCreatedDesc(list) {
   return [...list].sort((a, b) => {
@@ -27,8 +33,45 @@ function sortByCreatedDesc(list) {
 
 export function AdminNotificationsPage() {
   const navigate = useNavigate()
-  const [notifications, setNotifications] = useState([])
+  const { t } = useLanguage()
+  const { user } = useAuth()
+
+  const [rawNotifications, setRawNotifications] = useState([])
+  const [receipts, setReceipts] = useState({})
+  const [receiptsReady, setReceiptsReady] = useState(false)
   const [loading, setLoading] = useState(true)
+  const pendingReads = useRef(new Set())
+  const notifications = useMemo(() => applyAdminReceipts(rawNotifications, receipts), [rawNotifications, receipts])
+
+  useEffect(() => {
+    if (!user?.uid) return undefined
+    return subscribeAdminReceipts(user.uid, (nextReceipts) => {
+      setReceipts(nextReceipts)
+      setReceiptsReady(true)
+    }, (error) => console.error('Admin notification receipts error:', error))
+  }, [user?.uid])
+
+  useEffect(() => {
+    if (!user?.uid || !receiptsReady || loading) return
+    const unreadIds = notifications
+      .filter((n) => !n.read && !pendingReads.current.has(n.id))
+      .map((n) => n.id)
+    if (unreadIds.length === 0) return
+    unreadIds.forEach((id) => pendingReads.current.add(id))
+    markAdminNotificationsAsRead(unreadIds, user.uid).catch((error) => {
+      unreadIds.forEach((id) => pendingReads.current.delete(id))
+      console.error('Unable to mark admin notifications as read:', error)
+    })
+  }, [notifications, receiptsReady, loading, user?.uid])
+
+  const handleAcknowledge = async (event, notificationId) => {
+    event.stopPropagation()
+    try {
+      await acknowledgeAdminNotification(notificationId, user.uid)
+    } catch (error) {
+      console.error('Unable to acknowledge notification:', error)
+    }
+  }
 
   const handleNotificationClick = async (n) => {
     if (!n.issueId) return
@@ -40,10 +83,12 @@ export function AdminNotificationsPage() {
         limit(1)
       )
       const snap = await getDocs(q)
+
       if (!snap.empty) {
         navigate(`/admin/reports/${snap.docs[0].id}`)
         return
       }
+
       navigate(`/admin/reports/${n.issueId}`)
     } catch (err) {
       console.error('Error navigating to complaint:', err)
@@ -56,49 +101,55 @@ export function AdminNotificationsPage() {
       collection(db, 'notifications'),
       where('recipientRole', '==', 'admin')
     )
+
     const unsub = onSnapshot(
       q,
       (snapshot) => {
-        const list = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }))
-        setNotifications(sortByCreatedDesc(list))
+        const list = snapshot.docs.map((doc) => ({
+          id: doc.id,
+          ...doc.data(),
+        }))
+
+        setRawNotifications(sortByCreatedDesc(list))
         setLoading(false)
-        const unread = list.filter((n) => !n.read)
-        if (unread.length > 0) {
-          const batch = writeBatch(db)
-          unread.forEach((n) => {
-            batch.update(doc(db, 'notifications', n.id), { read: true })
-          })
-          batch.commit().catch((err) => console.error('batch commit error:', err))
-        }
       },
       (error) => {
         console.error('AdminNotifications Firestore error:', error)
         setLoading(false)
       }
     )
+
     return unsub
   }, [])
 
   return (
     <div>
       <PageHeader
-        title="Notifications"
-        description="Real-time updates from citizens"
+        title={t('notifications')}
+        description={t('adminNotificationsDescription')}
       />
 
       {loading ? (
         <Card>
           <CardContent className="flex items-center justify-center py-16">
-            <div className="h-8 w-8 animate-spin rounded-full border-4 border-primary-600 border-t-transparent" />
+            <div
+              className="h-8 w-8 animate-spin rounded-full border-4 border-primary-600 border-t-transparent"
+              role="status"
+              aria-label={t('loadingNotifications')}
+            />
           </CardContent>
         </Card>
       ) : notifications.length === 0 ? (
         <Card>
           <CardContent className="flex flex-col items-center justify-center py-16">
             <Bell className="h-12 w-12 text-gray-300 dark:text-gray-600 mb-4" />
-            <p className="text-sm font-medium text-gray-900 dark:text-white">No notifications yet</p>
+
+            <p className="text-sm font-medium text-gray-900 dark:text-white">
+              {t('noNotificationsYet')}
+            </p>
+
             <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-              You will receive notifications when citizens submit new complaints.
+              {t('adminNotificationsEmptyDescription')}
             </p>
           </CardContent>
         </Card>
@@ -114,19 +165,46 @@ export function AdminNotificationsPage() {
                   : 'bg-white dark:bg-gray-900 border-gray-200 dark:border-gray-800'
               }`}
             >
-              <span className="text-xl shrink-0 mt-0.5">🔔</span>
+              <span className="text-xl shrink-0 mt-0.5" aria-hidden="true">
+                🔔
+              </span>
+
               <div className="min-w-0 flex-1">
                 <div className="flex items-start justify-between gap-2">
-                  <p className={`text-sm font-medium ${!n.read ? 'text-gray-900 dark:text-white' : 'text-gray-700 dark:text-gray-300'}`}>
+                  <p
+                    className={`text-sm font-medium ${
+                      !n.read
+                        ? 'text-gray-900 dark:text-white'
+                        : 'text-gray-700 dark:text-gray-300'
+                    }`}
+                  >
                     {n.title}
                   </p>
+
                   <span className="text-xs text-gray-400 dark:text-gray-500 shrink-0 whitespace-nowrap">
-                    {formatTime(n.createdAt)}
+                    {formatRelativeTime(n.createdAt)}
                   </span>
                 </div>
-                <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">{n.message}</p>
+
+                <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                  {n.message}
+                </p>
+
                 {n.issueId && (
-                  <p className="text-xs font-mono text-primary-600 dark:text-primary-400 mt-1">{n.issueId}</p>
+                  <p className="text-xs font-mono text-primary-600 dark:text-primary-400 mt-1">
+                    {n.issueId}
+                  </p>
+                )}
+                {(['high', 'critical'].includes(n.priority) || ['emergency', 'sla_escalation'].includes(n.type)) && (
+                  n.acknowledgedAt ? (
+                    <p className="mt-2 text-xs text-green-700 dark:text-green-400">
+                      Acknowledged by you {formatRelativeTime(n.acknowledgedAt)}
+                    </p>
+                  ) : (
+                    <button type="button" onClick={(event) => handleAcknowledge(event, n.id)} className="mt-2 rounded-md bg-primary-600 px-3 py-1 text-xs font-medium text-white hover:bg-primary-700">
+                      Acknowledge
+                    </button>
+                  )
                 )}
               </div>
             </div>

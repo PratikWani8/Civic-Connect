@@ -1,3 +1,4 @@
+
 # Logs
 logs
 *.log
@@ -7,9 +8,11 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
+# Dependencies and build output
 node_modules
 dist
 dist-ssr
+functions/lib
 *.local
 
 # Editor directories and files
@@ -23,6 +26,16 @@ dist-ssr
 *.sln
 *.sw?
 
+# Environment files
 .env
 .env.*
+!.env.example
 .env.local
+
+# Lighthouse CI reports
+.lighthouseci/
+
+# Firebase credentials and safe environment template
+serviceAccountKey.json
+!.env.example
+.npm-cache/
