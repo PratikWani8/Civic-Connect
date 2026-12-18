@@ -12,6 +12,58 @@ export const ALLOWED_PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/jpg']
  * @param {File} file
  * @returns {{ valid: boolean, error?: string }}
  */
+/**
+ * Verify the actual file signature instead of trusting its extension or MIME type.
+ */
+export async function validateComplaintPhotoIntegrity(file) {
+  const validation = validateComplaintPhoto(file)
+  if (!validation.valid) return validation
+
+  const bytes = new Uint8Array(await file.slice(0, 8).arrayBuffer())
+
+  const isJpeg =
+    bytes.length >= 3 &&
+    bytes[0] === 0xff &&
+    bytes[1] === 0xd8 &&
+    bytes[2] === 0xff
+
+  const isPng =
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+
+  if (!isJpeg && !isPng) {
+    return {
+      valid: false,
+      error: 'The file is not a valid JPEG or PNG image.',
+    }
+  }
+
+  return { valid: true }
+}
+
+/**
+ * Generate a SHA-256 fingerprint for duplicate evidence detection.
+ */
+export async function generatePhotoHash(file) {
+  if (!globalThis.crypto?.subtle) {
+    throw new Error('Secure image hashing is not supported in this browser.')
+  }
+
+  const buffer = await file.arrayBuffer()
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', buffer)
+
+  return Array.from(new Uint8Array(digest))
+    .map(byte => byte.toString(16).padStart(2, '0'))
+    .join('')
+}
+
 export function validateComplaintPhoto(file) {
   if (!file) {
     return { valid: false, error: 'Please select a photo file.' }
@@ -137,11 +189,13 @@ export async function uploadComplaintPhoto(file, complaintId, customStorage = st
     throw new Error('A valid complaint ID is required for photo upload.')
   }
 
-  const validation = validateComplaintPhoto(file)
+  const validation = await validateComplaintPhotoIntegrity(file)
   if (!validation.valid) {
     throw new Error(validation.error)
   }
 
+  const contentHash = await generatePhotoHash(file)
+  const uploadedAt = new Date().toISOString()
   const cleanFilename = sanitizeFilename(file.name)
   const storagePath = `complaint-photos/${complaintId}/${cleanFilename}`
 
@@ -157,6 +211,9 @@ export async function uploadComplaintPhoto(file, complaintId, customStorage = st
       downloadUrl,
       path: storagePath,
       filename: cleanFilename,
+      contentHash,
+      complaintId,
+      uploadedAt,
     }
   }
 
@@ -164,6 +221,11 @@ export async function uploadComplaintPhoto(file, complaintId, customStorage = st
     const storageRef = ref(customStorage, storagePath)
     await uploadBytes(storageRef, file, {
       contentType: file.type || 'image/jpeg',
+      customMetadata: {
+        complaintId,
+        contentHash,
+        uploadedAt,
+      },
     })
 
     const downloadUrl = await getDownloadURL(storageRef)
@@ -172,6 +234,9 @@ export async function uploadComplaintPhoto(file, complaintId, customStorage = st
       downloadUrl,
       path: storagePath,
       filename: cleanFilename,
+      contentHash,
+      complaintId,
+      uploadedAt,
     }
   } catch (err) {
     if (
@@ -188,6 +253,9 @@ export async function uploadComplaintPhoto(file, complaintId, customStorage = st
         downloadUrl,
         path: storagePath,
         filename: cleanFilename,
+        contentHash,
+        complaintId,
+        uploadedAt,
       }
     }
     throw err

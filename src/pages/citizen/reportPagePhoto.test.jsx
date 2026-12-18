@@ -68,7 +68,11 @@ describe('Issue #27 Photo Evidence Attachment Specifications', () => {
     it('uploads to exact path pattern complaint-photos/{complaintId}/{filename}', async () => {
       const { uploadComplaintPhoto } = await import('@/firebase/storage')
       const mockStorage = {}
-      const file = new File(['img-content'], 'evidence.png', { type: 'image/png' })
+      const file = new File(
+        [new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])],
+        'evidence.png',
+        { type: 'image/png' }
+      )
 
       const uploadResult = await uploadComplaintPhoto(file, 'CMP-2026-1234', mockStorage)
       expect(uploadResult.path).toBe('complaint-photos/CMP-2026-1234/evidence.png')
@@ -91,7 +95,11 @@ describe('Issue #27 Photo Evidence Attachment Specifications', () => {
     it('sets both imageUrl and photos array in issue document payload', async () => {
       const { uploadComplaintPhoto } = await import('@/firebase/storage')
       const mockStorage = {}
-      const file = new File(['img-content'], 'test.jpg', { type: 'image/jpeg' })
+      const file = new File(
+        [new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10])],
+        'test.jpg',
+        { type: 'image/jpeg' }
+      )
 
       const uploadResult = await uploadComplaintPhoto(file, 'CMP-2026-9999', mockStorage)
 

@@ -358,11 +358,19 @@ export function ReportPage() {
 
       let imageUrl = null
       let photos = []
+      let evidenceMetadata = []
       if (photoFile) {
         try {
           const uploadRes = await uploadComplaintPhoto(photoFile, complaintId)
           imageUrl = uploadRes.downloadUrl
           photos = [uploadRes.downloadUrl]
+          evidenceMetadata = [{
+            filename: uploadRes.filename,
+            path: uploadRes.path,
+            contentHash: uploadRes.contentHash,
+            complaintId: uploadRes.complaintId,
+            uploadedAt: uploadRes.uploadedAt,
+          }]
         } catch (uploadErr) {
           console.error('Photo upload failed:', uploadErr)
           const isRetryLimit =
@@ -396,6 +404,7 @@ export function ReportPage() {
         reportedBy: user.uid,
         imageUrl: imageUrl || null,
         photos: photos || [],
+        evidenceMetadata,
         endorsedBy: [],
         endorsementCount: 0,
         createdAt: serverTimestamp(),

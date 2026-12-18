@@ -135,7 +135,7 @@ describe('Firebase Storage Helper', () => {
     it('uploads to path complaint-photos/{complaintId}/{filename} and returns download URL', async () => {
       const { ref, uploadBytes, getDownloadURL } = await import('firebase/storage')
       const fakeStorage = {}
-      const file = new File(['image-content'], 'evidence.jpg', { type: 'image/jpeg' })
+      const file = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10])], 'evidence.jpg', { type: 'image/jpeg' })
 
       const result = await uploadComplaintPhoto(file, 'CMP-2026-0001', fakeStorage)
 
@@ -146,7 +146,14 @@ describe('Firebase Storage Helper', () => {
       expect(uploadBytes).toHaveBeenCalledWith(
         expect.anything(),
         file,
-        { contentType: 'image/jpeg' }
+        {
+          contentType: 'image/jpeg',
+          customMetadata: expect.objectContaining({
+            complaintId: 'CMP-2026-0001',
+            contentHash: expect.any(String),
+            uploadedAt: expect.any(String),
+          }),
+        }
       )
       expect(getDownloadURL).toHaveBeenCalled()
       expect(result.downloadUrl).toBe('https://storage.googleapis.com/test-bucket/photo.jpg')
@@ -157,7 +164,7 @@ describe('Firebase Storage Helper', () => {
       const origEnv = import.meta.env.VITE_MOCK_STORAGE
       try {
         import.meta.env.VITE_MOCK_STORAGE = 'true'
-        const file = new File(['fake-pixel'], 'preview.png', { type: 'image/png' })
+        const file = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], 'preview.png', { type: 'image/png' })
         const result = await uploadComplaintPhoto(file, 'CMP-2026-MOCK')
         expect(result.downloadUrl).toBeDefined()
         expect(result.path).toBe('complaint-photos/CMP-2026-MOCK/preview.png')

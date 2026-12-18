@@ -475,6 +475,48 @@ export function AdminComplaintDetailsPage() {
                 </div>
               )}
 
+              {Array.isArray(complaint.evidenceMetadata) && complaint.evidenceMetadata.length > 0 && (
+                <div className="mt-5 rounded-lg border border-gray-200 dark:border-gray-800 p-4">
+                  <h3 className="text-sm font-semibold text-gray-900 dark:text-white mb-3">
+                    Evidence Metadata
+                  </h3>
+                  <div className="space-y-4">
+                    {complaint.evidenceMetadata.map((evidence, index) => (
+                      <div key={`${evidence.contentHash || evidence.path || index}`} className="space-y-2 text-sm">
+                        <div className="grid gap-2 sm:grid-cols-2">
+                          <div>
+                            <p className="text-xs text-gray-500 dark:text-gray-400">Filename</p>
+                            <p className="font-medium text-gray-900 dark:text-white break-all">
+                              {evidence.filename || 'Unknown'}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-xs text-gray-500 dark:text-gray-400">Uploaded</p>
+                            <p className="font-medium text-gray-900 dark:text-white">
+                              {evidence.uploadedAt
+                                ? new Date(evidence.uploadedAt).toLocaleString()
+                                : 'Unavailable'}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-xs text-gray-500 dark:text-gray-400">Complaint ID</p>
+                            <p className="font-medium text-gray-900 dark:text-white break-all">
+                              {evidence.complaintId || getDisplayId(complaint)}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-xs text-gray-500 dark:text-gray-400">SHA-256</p>
+                            <p className="font-mono text-xs text-gray-700 dark:text-gray-300 break-all">
+                              {evidence.contentHash || 'Unavailable'}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {complaint.status === 'Rejected' && complaint.rejectionReason && (
                 <div className="mt-4 rounded-lg bg-red-50 p-3 text-sm dark:bg-red-900/20">
                   <p className="font-medium text-red-700 dark:text-red-300">Rejection reason</p>
