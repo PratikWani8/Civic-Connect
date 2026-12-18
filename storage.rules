@@ -1,0 +1,181 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && (
+        request.auth.token.get('role', null) == 'admin' ||
+        (firestore.exists(/databases/(default)/documents/users/$(request.auth.uid)) &&
+          firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'admin')
+      );
+    }
+
+    function isOfficer() {
+      return isAuthenticated() && (
+        request.auth.token.get('role', null) == 'officer' ||
+        (request.auth.token.get('role', null) == null &&
+          firestore.exists(/databases/(default)/documents/users/$(request.auth.uid)) &&
+          firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'officer')
+      );
+    }
+
+    function complaintExists(complaintId) {
+      return firestore.exists(/databases/(default)/documents/issues/$(complaintId));
+    }
+
+    function complaintData(complaintId) {
+      return firestore.get(/databases/(default)/documents/issues/$(complaintId)).data;
+    }
+
+    function isComplaintOwner(complaintId) {
+      return isAuthenticated() && (
+        !complaintExists(complaintId) ||
+        complaintData(complaintId).reportedBy == request.auth.uid
+      );
+    }
+
+    // Officers may only publish work-completion evidence for a complaint they
+    // are dispatched to, and only while it is actively being worked on.
+    function isAssignedOfficerForProof(complaintId) {
+      return isOfficer() &&
+        complaintExists(complaintId) &&
+        (complaintData(complaintId).get('assignedOfficerUid', null) == request.auth.uid ||
+          complaintData(complaintId).get('assignedOfficerId', null) == request.auth.uid ||
+          complaintData(complaintId).get('assignedWorker', {}).get('officerId', null) == request.auth.uid) &&
+        complaintData(complaintId).get('status', null) == 'In Progress';
+    }
+
+    // Complaint photo attachments
+    match /complaint-photos/{complaintId} {
+      allow list: if isAuthenticated();
+    }
+
+    match /complaint-photos/{complaintId}/{fileName} {
+      allow read: if isAuthenticated();
+
+      // Only the reporter may attach photos to a complaint. A missing document
+      // is still allowed because the report form and the offline queue upload
+      // evidence for a pre-generated id before the complaint is written.
+      allow create: if isComplaintOwner(complaintId)
+        && request.resource.size > 0
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|jpg|png)');
+
+      allow update: if false;
+
+      allow delete: if isAdmin() || isComplaintOwner(complaintId);
+    }
+
+    // Complaint voice recordings
+    match /complaint-audio/{complaintId} {
+      allow list: if isAuthenticated();
+    }
+
+    match /complaint-audio/{complaintId}/{fileName} {
+      allow read: if isAuthenticated();
+
+      allow create: if isComplaintOwner(complaintId)
+        && request.resource.size > 0
+        && request.resource.size <= 10 * 1024 * 1024
+        && request.resource.contentType.matches(
+          'audio/(webm|ogg|mp4|wav|x-wav|mpeg|aac)'
+        );
+
+      allow update: if false;
+
+      allow delete: if isAdmin() || isComplaintOwner(complaintId);
+    }
+
+    // Resolution proof uploaded by assigned officer or admin (Issue #253)
+    // Path: complaint-resolution-proof/{complaintId}/{fileName}
+    match /complaint-resolution-proof/{complaintId}/{fileName} {
+      allow read: if isAuthenticated();
+
+      allow create: if (isAdmin() || isAssignedOfficerForProof(complaintId))
+        && request.resource.size > 0
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|jpg|png)');
+
+      allow update: if false;
+
+      allow delete: if isAdmin();
+    }
+
+    // Dispute evidence uploaded by complaint reporter or admin (Issue #253)
+    // Path: complaint-disputes/{complaintId}/{fileName}
+    match /complaint-disputes/{complaintId}/{fileName} {
+      allow read: if isAuthenticated();
+
+      allow create: if isAuthenticated()
+        && isComplaintOwner(complaintId)
+        && request.resource.size > 0
+        && request.resource.size <= 5 * 1024 * 1024
+        && (
+          request.resource.contentType.matches('image/(jpeg|jpg|png)') ||
+          request.resource.contentType.matches(
+            'audio/(webm|ogg|mp4|wav|x-wav|mpeg|aac)'
+          )
+        );
+
+      allow update: if false;
+
+      allow delete: if isAdmin() || isComplaintOwner(complaintId);
+    }
+
+    // Resolution feedback attachments (photo or audio evidence)
+    match /resolution-feedback/{userId}/{issueId}/{fileName} {
+      allow read: if isAuthenticated() && (
+        request.auth.uid == userId ||
+        isAdmin()
+      );
+
+      allow create: if isAuthenticated()
+        && request.auth.uid == userId
+        && request.resource.size > 0
+        && (
+          (request.resource.size <= 5 * 1024 * 1024 &&
+           request.resource.contentType.matches('image/(jpeg|jpg|png)')) ||
+          (request.resource.size <= 10 * 1024 * 1024 &&
+           request.resource.contentType.matches(
+             'audio/(webm|ogg|mp4|wav|x-wav|mpeg|aac)'
+           ))
+        );
+
+      allow update: if false;
+
+      allow delete: if isAuthenticated() && (
+        request.auth.uid == userId ||
+        isAdmin()
+      );
+    }
+
+    // Citizen profile photos (CC-011)
+    // Path: profile-photos/{userId}/{fileName}
+    match /profile-photos/{userId}/{fileName} {
+      allow read: if isAuthenticated();
+
+      allow create: if isAuthenticated()
+        && request.auth.uid == userId
+        && request.resource.size > 0
+        && request.resource.size <= 2 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|jpg|png|webp)');
+
+      allow update: if false;
+
+      allow delete: if isAuthenticated() && (
+        request.auth.uid == userId ||
+        isAdmin()
+      );
+    }
+
+    // Deny access to every other storage path
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

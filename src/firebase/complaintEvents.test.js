@@ -1,5 +1,9 @@
 import { beforeEach, expect, it, vi } from 'vitest'
-import { buildComplaintEvent, logComplaintEvent, addComplaintEventToBatch } from './complaintEvents'
+import {
+  buildComplaintEvent,
+  logComplaintEvent,
+  addComplaintEventToBatch,
+} from './complaintEvents'
 import { commitComplaintTransition } from './complaintLifecycle'
 import { createTransactionStore } from './testSupport/transactionStore'
 
@@ -23,6 +27,7 @@ vi.mock('firebase/firestore', () => ({
       },
     })),
   serverTimestamp: () => 'server-time',
+  increment: (n) => n,
 }))
 
 beforeEach(() => {
@@ -123,13 +128,45 @@ it('commitComplaintTransition commits audit event atomically with issue changes'
 
   expect(runtime.store.read(issuePath).status).toBe('In Progress')
   const event = runtime.store.read('issues/issue-55/events/1')
-  expect(event).toEqual({
+  expect(event).toMatchObject({
     timestamp: 'server-time',
     actorUid: 'admin-2',
     action: 'Status changed',
     previousStatus: 'Pending',
     newStatus: 'In Progress',
     remarks: 'Status updated to In Progress',
+    sequence: 1,
+    prevHash: '0'.repeat(64),
   })
+  expect(event.eventHash).toMatch(/^[0-9a-f]{64}$/)
 })
+
+it('buildComplaintEvent properly formats events for all lifecycle actions', () => {
+  const allowedActions = [
+    'Complaint submitted',
+    'Status changed',
+    'Department assigned',
+    'Field worker designated',
+    'Resolution notes updated',
+    'Complaint merged',
+    'Duplicate complaint consolidated',
+    'Citizen appeal',
+  ]
+
+  for (const action of allowedActions) {
+    const event = buildComplaintEvent({
+      actorUid: 'user-xyz',
+      action,
+      previousStatus: 'Pending',
+      newStatus: 'In Progress',
+      remarks: `Executed ${action}`,
+    })
+
+    expect(event.action).toBe(action)
+    expect(event.actorUid).toBe('user-xyz')
+    expect(event.timestamp).toBe('server-time')
+    expect(event.remarks).toBe(`Executed ${action}`)
+  }
+})
+
 
