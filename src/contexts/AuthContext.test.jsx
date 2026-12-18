@@ -7,7 +7,10 @@ import { AuthProvider } from './AuthContext'
 
 const runtime = vi.hoisted(() => ({
   auth: { currentUser: null }, context: null, observer: null, unsubscribe: vi.fn(),
-  slots: [], cursor: 0, effect: null, cleanup: null, publications: 0,
+  slots: [], cursor: 0, effects: [], effect: () => {
+    const cleanups = runtime.effects.map((fn) => fn()).filter((fn) => typeof fn === 'function')
+    return () => cleanups.forEach((fn) => fn())
+  }, cleanup: null, publications: 0,
 }))
 
 // Run the real provider and route guard. The harness controls effect lifetime
@@ -26,13 +29,16 @@ vi.mock('react', async original => ({
     const index = runtime.cursor++
     return runtime.slots[index] ||= { current: initial }
   },
-  useEffect(effect) { runtime.effect = effect },
+  useEffect(effect) { runtime.effects.push(effect) },
   useCallback(callback) { return callback },
   useContext() { return runtime.context },
 }))
 
 vi.mock('react-router-dom', () => ({
   Navigate: () => null, useLocation: () => ({ pathname: '/dashboard' }),
+}))
+vi.mock('@/contexts/LanguageContext', () => ({
+  useLanguage: () => ({ t: (key) => key }),
 }))
 vi.mock('@/firebase/services', () => ({ auth: runtime.auth, db: {} }))
 vi.mock('firebase/auth', () => {
@@ -74,6 +80,7 @@ function deferred() {
 
 function context() {
   runtime.cursor = 0
+  runtime.effects = []
   runtime.context = AuthProvider({ children: null }).props.value
   return runtime.context
 }
@@ -438,4 +445,43 @@ it('supports refreshing claims using refreshClaims', async () => {
   await context().refreshClaims()
   expect(user.getIdTokenResult).toHaveBeenCalledWith(true)
   expect(context().user.role).toBe('admin')
+})
+
+it('persists photoURL in Firestore, Firebase Auth, and AuthContext state without overwriting name', async () => {
+  const user = account('a', 'User A')
+  getDoc.mockResolvedValueOnce(profile('citizen'))
+  await emit(user)
+
+  const photoURL = 'https://storage.googleapis.com/test-bucket/profile-photos/a/avatar.png'
+  await context().updateUserProfile({ photoURL })
+
+  expect(setDoc).toHaveBeenCalledWith(
+    'users/a',
+    { photoURL, updatedAt: 'server-time' },
+    { merge: true }
+  )
+  expect(updateProfile).toHaveBeenCalledWith(user, { photoURL })
+  expect(context().user).toMatchObject({
+    uid: 'a',
+    name: 'User A',
+    role: 'citizen',
+    photoURL,
+  })
+})
+
+it('hydrates photoURL from Firestore profile document on session load', async () => {
+  const user = account('a', 'User A')
+  const savedPhoto = 'https://storage.googleapis.com/test-bucket/profile-photos/a/saved.webp'
+  getDoc.mockResolvedValueOnce({
+    exists: () => true,
+    data: () => ({ role: 'citizen', photoURL: savedPhoto }),
+  })
+
+  await emit(user)
+  expect(context().user).toMatchObject({
+    uid: 'a',
+    name: 'User A',
+    role: 'citizen',
+    photoURL: savedPhoto,
+  })
 })
