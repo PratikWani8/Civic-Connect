@@ -7,7 +7,10 @@ import { AuthProvider } from './AuthContext'
 
 const runtime = vi.hoisted(() => ({
   auth: { currentUser: null }, context: null, observer: null, unsubscribe: vi.fn(),
-  slots: [], cursor: 0, effect: null, cleanup: null, publications: 0,
+  slots: [], cursor: 0, effects: [], effect: () => {
+    const cleanups = runtime.effects.map((fn) => fn()).filter((fn) => typeof fn === 'function')
+    return () => cleanups.forEach((fn) => fn())
+  }, cleanup: null, publications: 0,
 }))
 
 // Run the real provider and route guard. The harness controls effect lifetime
@@ -26,7 +29,7 @@ vi.mock('react', async original => ({
     const index = runtime.cursor++
     return runtime.slots[index] ||= { current: initial }
   },
-  useEffect(effect) { runtime.effect = effect },
+  useEffect(effect) { runtime.effects.push(effect) },
   useCallback(callback) { return callback },
   useContext() { return runtime.context },
 }))
@@ -77,6 +80,7 @@ function deferred() {
 
 function context() {
   runtime.cursor = 0
+  runtime.effects = []
   runtime.context = AuthProvider({ children: null }).props.value
   return runtime.context
 }

@@ -11,6 +11,28 @@ vi.mock('@/firebase/services', () => ({
   auth: { currentUser: null },
   db: {},
   ensureAppCheckToken: vi.fn(),
+vi.mock('@/firebase/config', () => ({
+  default: {
+    apiKey: 'mock-key',
+    authDomain: 'test.firebaseapp.com',
+    projectId: 'demo-test',
+  },
+}))
+
+vi.mock('firebase/app', () => ({
+  initializeApp: vi.fn(() => ({})),
+  getApps: vi.fn(() => []),
+  getApp: vi.fn(() => ({})),
+}))
+
+vi.mock('firebase/auth', () => ({
+  getAuth: vi.fn(() => ({ currentUser: null })),
+  connectAuthEmulator: vi.fn(),
+}))
+
+vi.mock('firebase/storage', () => ({
+  getStorage: vi.fn(() => ({})),
+  connectStorageEmulator: vi.fn(),
 }))
 
 vi.mock('firebase/firestore', () => {
@@ -27,6 +49,7 @@ vi.mock('firebase/firestore', () => {
     limit: vi.fn(),
     Timestamp: { fromDate: date => ({ seconds: Math.floor(date.getTime() / 1000) }) },
     serverTimestamp: vi.fn(() => ({ _methodName: 'serverTimestamp' })),
+    Timestamp: { fromDate: vi.fn((d) => ({ toDate: () => d })) },
     runTransaction: vi.fn(),
     getDocFromServer: vi.fn(),
     getDocsFromServer: vi.fn(() => Promise.resolve({ docs: [] })),

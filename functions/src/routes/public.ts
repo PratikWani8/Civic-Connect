@@ -7,7 +7,7 @@ export const publicRouter = Router()
 const EMAIL_REGEX = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi
 const PHONE_REGEX = /(\+?\d[\d\s\-().]{7,}\d)/g
 
-function fuzzCoordinate(value, decimals = 3): number | null {
+function fuzzCoordinate(value: unknown, decimals = 3): number | null {
   const num = typeof value === 'number' ? value : parseFloat(String(value ?? ''))
   if (!Number.isFinite(num)) return null
   const factor = Math.pow(10, decimals)

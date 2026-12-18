@@ -113,6 +113,28 @@ describe('calculateWardHealthScorecards', () => {
     },
   ]
 
+  it('keeps complaints without a matching ward unassigned', () => {
+    const complaint = {
+      id: 'unassigned-1',
+      status: 'Pending',
+      createdAt: nowMs,
+      address: 'Unknown location',
+    }
+
+    expect(resolveComplaintWard(complaint, mockWards)).toBeNull()
+
+    const result = calculateWardHealthScorecards(
+      [complaint],
+      mockWards,
+      {},
+      nowMs
+    )
+
+    expect(result.wardScorecards.every((ward) => ward.totalIssues === 0)).toBe(true)
+    expect(result.unassignedComplaints).toEqual([complaint])
+    expect(result.citywideSummary.totalComplaints).toBe(1)
+  })
+
   it('computes ART, SLA Compliance Rate, CSI, and Health Score for each ward', () => {
     const { wardScorecards, citywideSummary } = calculateWardHealthScorecards(
       complaints,

@@ -7,8 +7,6 @@ import {
   where,
 } from 'firebase/firestore'
 import { db } from './services'
-import { addComplaintEventToBatch } from './complaintEvents'
-import { addNotificationToBatch } from './notifications'
 
 const HOUR_MS = 60 * 60 * 1000
 
@@ -149,34 +147,29 @@ export async function escalateSingleComplaint(issueId, nowMs = Date.now(), actor
       escalationKeys: [...existingKeys, escalationKey],
     })
 
-    addComplaintEventToBatch(
-      transaction,
-      {
-        issueId,
-        type: 'sla_escalation',
-        actorUid,
-        fromTier: currentTier,
-        toTier: targetTier,
-        severity: complaint.severity || 'Medium',
-        escalationKey,
-        details: `Escalated from ${currentTier} to ${targetTier} (${TIER_LABEL[targetTier]}) due to SLA breach`,
-      },
-      escalationKey
-    )
+    transaction.set(doc(db, 'complaintEvents', escalationKey), {
+      issueId,
+      type: 'sla_escalation',
+      actorUid,
+      fromTier: currentTier,
+      toTier: targetTier,
+      severity: complaint.severity || 'Medium',
+      escalationKey,
+      details: `Escalated from ${currentTier} to ${targetTier} (${TIER_LABEL[targetTier]}) due to SLA breach`,
+      createdAt: nowMs,
+    })
 
-    addNotificationToBatch(
-      transaction,
-      {
-        recipientUid: targetTier === 'L1' ? complaint.assignedOfficerUid || null : null,
-        recipientRole: TIER_RECIPIENT_ROLE[targetTier],
-        senderUid: actorUid,
-        issueId,
-        type: 'sla_breach',
-        title: `SLA Breach (${targetTier}): ${complaint.title || issueId}`,
-        message: `Complaint ${complaint.complaintId || issueId} breached ${complaint.severity || 'Medium'} SLA and escalated to ${TIER_LABEL[targetTier]}.`,
-      },
-      escalationKey
-    )
+    transaction.set(doc(db, 'notifications', escalationKey), {
+      recipientUid: targetTier === 'L1' ? complaint.assignedOfficerUid || null : null,
+      recipientRole: TIER_RECIPIENT_ROLE[targetTier],
+      senderUid: actorUid,
+      issueId,
+      type: 'sla_breach',
+      title: `SLA Breach (${targetTier}): ${complaint.title || issueId}`,
+      message: `Complaint ${complaint.complaintId || issueId} breached ${complaint.severity || 'Medium'} SLA and escalated to ${TIER_LABEL[targetTier]}.`,
+      read: false,
+      createdAt: nowMs,
+    })
 
     return {
       escalated: true,
