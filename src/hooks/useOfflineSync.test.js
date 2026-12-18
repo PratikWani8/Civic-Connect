@@ -61,15 +61,6 @@ vi.mock('@/utils/offlineQueue', () => ({
   updateOfflineComplaintStatus: async () => true,
 }))
 vi.mock('@/utils/offlineSyncQueue', () => ({
-  SYNC_STATES: { SYNCING: 'syncing', FAILED: 'failed' },
-  calculateBackoffMs: vi.fn(() => 1000),
-  getPendingSubmissionsForSync: vi.fn(async () => []),
-  getQueuedSubmissions: vi.fn(async () => []),
-  registerBackgroundSync: vi.fn(),
-  removeSyncedSubmission: vi.fn(),
-  updateSubmissionState: vi.fn(async () => true),
-}))
-vi.mock('@/utils/offlineSyncQueue', () => ({
   SYNC_STATES: { QUEUED: 'queued', SYNCING: 'syncing', FAILED: 'failed' },
   calculateBackoffMs: vi.fn(() => 2000),
   getPendingSubmissionsForSync: vi.fn(async () => []),
@@ -93,6 +84,8 @@ vi.mock('firebase/firestore', () => ({
   doc: (ref, ...parts) => parts.length ? parts.join('/') : `${ref}/${++runtime.id}`,
   collection: (_db, name) => name,
   documentId: () => '__name__',
+  Timestamp: { fromDate: (d) => d },
+  increment: (n) => n,
   orderBy: () => [],
   startAt: value => ['startAt', value],
   limit: () => [],

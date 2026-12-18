@@ -1,5 +1,5 @@
 
-import { ref, uploadBytes, uploadBytesResumable, getBytes, getDownloadURL, deleteObject } from 'firebase/storage'
+import { ref, uploadBytes, uploadBytesResumable, getBytes, getDownloadURL, deleteObject, listAll } from 'firebase/storage'
 import { storage } from './services'
 
 export const MAX_PHOTO_SIZE_BYTES = 5 * 1024 * 1024 // 5MB
@@ -173,9 +173,15 @@ async function createFileSha256(file) {
     throw new Error('Secure file integrity verification is unavailable in this browser.')
   }
 
-  const fileBytes = file instanceof Uint8Array
-    ? file
-    : new Uint8Array(await file.arrayBuffer())
+  const rawBuffer =
+    file instanceof Uint8Array
+      ? file
+      : typeof file?.arrayBuffer === 'function'
+        ? await file.arrayBuffer()
+        : typeof Response !== 'undefined'
+          ? await new Response(file).arrayBuffer()
+          : new Uint8Array(0)
+  const fileBytes = rawBuffer instanceof Uint8Array ? rawBuffer : new Uint8Array(rawBuffer)
   const digest = await globalThis.crypto.subtle.digest('SHA-256', fileBytes)
   return Array.from(new Uint8Array(digest))
     .map((byte) => byte.toString(16).padStart(2, '0'))
@@ -273,8 +279,11 @@ export async function uploadComplaintPhoto(
   file,
   complaintId,
   customStorage = storage,
-  onProgress
+  onProgressOrAttemptId,
+  attemptIdArg = ''
 ) {
+  const onProgress = typeof onProgressOrAttemptId === 'function' ? onProgressOrAttemptId : undefined
+  const attemptId = typeof onProgressOrAttemptId === 'string' ? onProgressOrAttemptId : attemptIdArg
   if (!complaintId) {
     throw new Error('A valid complaint ID is required for photo upload.')
   }
