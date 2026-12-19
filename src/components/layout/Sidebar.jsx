@@ -13,6 +13,7 @@ import {
   Flag,
   HelpCircle,
   Megaphone,
+  Layers,
 } from 'lucide-react'
 import { cn } from '@/utils/cn'
 import { useAuth } from '@/hooks/useAuth'
@@ -30,6 +31,7 @@ const citizenLinks = [
 const adminLinks = [
   { to: '/admin/dashboard', label: 'dashboard', icon: Shield },
   { to: '/admin/reports', label: 'manageReports', icon: Flag },
+  { to: '/admin/utilities', label: 'Utility Intelligence', icon: Layers },
   { to: '/admin/broadcasts', label: 'emergencyBroadcasts', icon: Megaphone },
   { to: '/admin/notifications', label: 'notifications', icon: Bell },
   { to: '/admin/settings', label: 'settings', icon: Settings },
