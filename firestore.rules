@@ -1001,5 +1001,88 @@ service cloud.firestore {
       allow read: if isAdmin() || isOfficer();
       allow write: if isAdmin();
     }
+
+    // ---------------------------------------------------------------------
+    // Accessible Route Intelligence & Barrier Mapping
+    // Citizens can read barriers, create reports, and submit community
+    // feedback counters. Only admins/officers can officially verify, reject,
+    // or change resolution status.
+    // ---------------------------------------------------------------------
+
+    match /accessibilityBarriers/{barrierId} {
+      function isValidBarrierCategory(cat) {
+        return cat in [
+          'blocked_sidewalk',
+          'missing_ramp',
+          'damaged_ramp',
+          'broken_footpath',
+          'tactile_paving',
+          'inaccessible_crossing',
+          'missing_curb_cut',
+          'stair_only',
+          'construction_obstruction',
+          'other'
+        ];
+      }
+
+      function isValidSeverity(sev) {
+        return sev in ['critical', 'high', 'medium', 'low'];
+      }
+
+      function isValidVerification(v) {
+        return v in ['pending', 'verified', 'rejected', 'requires_revalidation'];
+      }
+
+      function isValidResolution(r) {
+        return r in [
+          'reported',
+          'pending_verification',
+          'verified',
+          'under_investigation',
+          'resolution_in_progress',
+          'resolved',
+          'rejected',
+          'requires_revalidation'
+        ];
+      }
+
+      allow read: if isAuthenticated();
+
+      allow create: if isAuthenticated() &&
+                       isValidBarrierCategory(request.resource.data.category) &&
+                       isValidSeverity(request.resource.data.severity) &&
+                       request.resource.data.verificationStatus == 'pending' &&
+                       request.resource.data.resolutionStatus == 'reported' &&
+                       request.resource.data.reportedBy == request.auth.uid &&
+                       isNonEmptyString(request.resource.data.title, 200);
+
+      allow update: if (isAdmin() || isOfficer()) &&
+                       isValidVerification(request.resource.data.get('verificationStatus', 'pending')) &&
+                       isValidResolution(request.resource.data.get('resolutionStatus', 'reported')) &&
+                       isValidSeverity(request.resource.data.get('severity', 'medium'))
+                    || (
+                       isAuthenticated() &&
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                         'communityConfirmations',
+                         'communityRemovalReports',
+                         'communityFlags',
+                         'updatedAt'
+                       ])
+                    );
+
+      allow delete: if isAdmin();
+
+      match /history/{historyId} {
+        allow read: if isAuthenticated();
+        allow create: if isAuthenticated();
+        allow update, delete: if false;
+      }
+
+      match /evidence/{evidenceId} {
+        allow read: if isAuthenticated();
+        allow create: if isAuthenticated();
+        allow update, delete: if isAdmin();
+      }
+    }
   }
 }
