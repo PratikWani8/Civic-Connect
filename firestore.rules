@@ -934,5 +934,72 @@ service cloud.firestore {
         request.resource.data.get('activeComplaints', 0) <= resource.data.get('activeComplaints', 0)
       );
     }
+
+    // ---------------------------------------------------------------------
+    // Underground Utility Conflict Intelligence (Restricted to Municipal Staff)
+    // Ordinary citizens cannot read or write sensitive infrastructure records.
+    // ---------------------------------------------------------------------
+
+    match /undergroundUtilities/{utilityId} {
+      function isValidUtility() {
+        let data = request.resource.data;
+        return data.keys().hasAll(['category', 'name', 'geometry', 'ownerDepartment', 'verificationStatus']) &&
+               data.category in ['water', 'drainage', 'electrical', 'gas', 'telecom', 'other'] &&
+               data.verificationStatus in ['verified', 'estimated', 'unverified'] &&
+               isNonEmptyString(data.name, 200) &&
+               isNonEmptyString(data.ownerDepartment, 120) &&
+               data.geometry is map;
+      }
+
+      allow read: if isAdmin() || isOfficer();
+      allow create, update: if isAdmin() && isValidUtility();
+      allow delete: if isAdmin();
+    }
+
+    match /excavationProjects/{excavationId} {
+      function isValidExcavation() {
+        let data = request.resource.data;
+        return data.keys().hasAll(['name', 'geometry', 'department', 'status']) &&
+               data.status in ['proposed', 'approved', 'in_progress', 'on_hold', 'completed', 'cancelled'] &&
+               isNonEmptyString(data.name, 200) &&
+               isNonEmptyString(data.department, 120) &&
+               data.geometry is map;
+      }
+
+      allow read: if isAdmin() || isOfficer();
+      allow create, update: if isAdmin() && isValidExcavation();
+      allow delete: if isAdmin();
+    }
+
+    match /utilityConflicts/{conflictId} {
+      function isValidConflictStatus(status) {
+        return status in [
+          'detected',
+          'under_investigation',
+          'mitigation_required',
+          'cleared_after_inspection',
+          'resolved',
+          'dismissed'
+        ];
+      }
+
+      allow read: if isAdmin() || isOfficer();
+      allow create: if isAdmin() && isValidConflictStatus(request.resource.data.get('status', 'detected'));
+      allow update: if (isAdmin() || isOfficer()) &&
+                       isValidConflictStatus(request.resource.data.get('status', 'detected'));
+      allow delete: if isAdmin();
+
+      match /history/{historyId} {
+        allow read: if isAdmin() || isOfficer();
+        // Audit history is append-only.
+        allow create: if isAdmin() || isOfficer();
+        allow update, delete: if false;
+      }
+    }
+
+    match /utilityConfig/{configId} {
+      allow read: if isAdmin() || isOfficer();
+      allow write: if isAdmin();
+    }
   }
 }
