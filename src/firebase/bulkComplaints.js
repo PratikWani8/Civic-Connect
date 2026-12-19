@@ -2,6 +2,7 @@ import { doc, runTransaction, serverTimestamp } from 'firebase/firestore'
 import { db } from './services'
 import { addComplaintEventToBatch } from './complaintEvents'
 import { addNotificationToBatch } from './notifications'
+import { dispatchWorkerWithOtp } from './workerOtpDispatch'
 
 export const FIRESTORE_MAX_OPS_PER_TRANSACTION = 500
 export const ESTIMATED_OPS_PER_COMPLAINT = 4 // 1 read (get) + 1 update + 1 audit event write + 1 notification write
@@ -216,6 +217,131 @@ export async function bulkAssignComplaintsDepartment({
 /**
  * Generic dispatcher for bulk complaint actions
  */
+
+export async function bulkUpdateComplaintsPriority({
+  complaintIds = [], complaints = [], newPriority,
+  actorUid = null, remarks = '', customDb = db,
+}) {
+  if (!['Low', 'Medium', 'High', 'Critical'].includes(newPriority)) {
+    throw new Error('Valid priority is required');
+  }
+
+  const ids = [...new Set(complaintIds)];
+  const complaintMap = normalizeComplaintsMap(complaints);
+  const result = {
+    success: true, count: 0, conflictIds: [], failedIds: [], unchangedIds: [],
+  };
+
+  for (let i = 0; i < ids.length; i += BATCH_CHUNK_SIZE) {
+    const chunk = ids.slice(i, i + BATCH_CHUNK_SIZE);
+
+    try {
+      const committed = await runTransaction(customDb, async transaction => {
+        const refs = chunk.map(id => doc(customDb, 'issues', id));
+        const snapshots = await Promise.all(refs.map(ref => transaction.get(ref)));
+        const updatedIds = [];
+        const conflictIds = [];
+        const failedIds = [];
+        const unchangedIds = [];
+
+        for (let index = 0; index < chunk.length; index++) {
+          const id = chunk[index];
+          const complaint = snapshots[index]?.data?.() || complaintMap[id];
+
+          if (!complaint) {
+            failedIds.push(id);
+            continue;
+          }
+          if (['Rejected', 'Merged - Duplicate'].includes(complaint.status)) {
+            conflictIds.push(id);
+            continue;
+          }
+          if (complaint.priority === newPriority) {
+            unchangedIds.push(id);
+            continue;
+          }
+
+          transaction.update(refs[index], {
+            priority: newPriority,
+            updatedAt: serverTimestamp(),
+          });
+
+          addComplaintEventToBatch(transaction, id, {
+            actorUid,
+            action: 'Priority updated',
+            previousStatus: complaint.status || null,
+            newStatus: complaint.status || null,
+            remarks: remarks || `Bulk priority update to ${newPriority}`,
+          }, customDb);
+
+          if (complaint.reportedBy) {
+            addNotificationToBatch(transaction, {
+              recipientUid: complaint.reportedBy,
+              recipientRole: 'citizen',
+              senderUid: actorUid,
+              issueId: complaint.complaintId || id,
+              type: 'priority_update',
+              title: 'Complaint Priority Updated',
+              message: `Your complaint priority has been updated to ${newPriority}.`,
+            }, customDb);
+          }
+
+          updatedIds.push(id);
+        }
+
+        return { updatedIds, conflictIds, failedIds, unchangedIds };
+      });
+
+      result.count += committed.updatedIds.length;
+      result.conflictIds.push(...committed.conflictIds);
+      result.failedIds.push(...committed.failedIds);
+      result.unchangedIds.push(...committed.unchangedIds);
+    } catch (error) {
+      console.error('Bulk priority transaction failed:', error);
+      result.failedIds.push(...chunk);
+    }
+  }
+
+  result.success = result.conflictIds.length === 0 && result.failedIds.length === 0;
+  return result;
+}
+
+export async function bulkDispatchComplaintsWorker({
+  complaintIds = [], workerName, workerPhone,
+  actorUid = null, customDb = db, origin,
+}) {
+  if (!String(workerName || '').trim()) throw new Error('Worker name is required');
+  if (!String(workerPhone || '').trim()) throw new Error('Worker phone number is required');
+
+  const ids = [...new Set(complaintIds)];
+  const results = await Promise.allSettled(ids.map(ticketId =>
+    dispatchWorkerWithOtp({
+      ticketId,
+      workerName: String(workerName).trim(),
+      workerPhone: String(workerPhone).trim(),
+      adminUid: actorUid,
+      origin,
+    }, customDb)
+  ));
+
+  const successfulIds = [];
+  const failedIds = [];
+
+  results.forEach((item, index) => {
+    if (item.status === 'fulfilled') successfulIds.push(ids[index]);
+    else failedIds.push(ids[index]);
+  });
+
+  return {
+    success: failedIds.length === 0,
+    count: successfulIds.length,
+    successfulIds,
+    conflictIds: [],
+    failedIds,
+    unchangedIds: [],
+  };
+}
+
 export async function executeBulkComplaintAction({
   actionType,
   value,
@@ -243,6 +369,23 @@ export async function executeBulkComplaintAction({
       newDepartment: value,
       actorUid,
       remarks,
+      customDb,
+    })
+  }
+
+
+  if (actionType === 'priority') {
+    return bulkUpdateComplaintsPriority({
+      complaintIds, complaints, newPriority: value, actorUid, remarks, customDb,
+    })
+  }
+
+  if (actionType === 'worker') {
+    return bulkDispatchComplaintsWorker({
+      complaintIds,
+      workerName: value?.workerName,
+      workerPhone: value?.workerPhone,
+      actorUid,
       customDb,
     })
   }
