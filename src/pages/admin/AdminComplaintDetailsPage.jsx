@@ -343,7 +343,6 @@ export function AdminComplaintDetailsPage() {
   const [dispatching, setDispatching] = useState(false)
   const [departmentWorkload, setDepartmentWorkload] = useState([])
   const [expandedOfficerId, setExpandedOfficerId] = useState(null)
-  const [departmentWorkload, setDepartmentWorkload] = useState([])
 
   useEffect(() => {
     const workloadQuery = query(

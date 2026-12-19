@@ -20,7 +20,6 @@ export function useOfflineSync() {
   const isMountedRef = useRef(true)
   const syncingRef = useRef(null)
   const retryTimerRef = useRef(null)
-  const isMountedRef = useRef(true)
   const syncComplaintsRef = useRef(null)
   const [pendingCount, setPendingCount] = useState(0)
   const [isOnline, setIsOnline] = useState(
@@ -159,7 +158,6 @@ export function useOfflineSync() {
               .map((item) => item.nextRetryAt - Date.now())
 
             if (nextRetryTimes.length > 0 && navigator.onLine && isMountedRef.current && auth.currentUser === session) {
-            if (isMountedRef.current && nextRetryTimes.length > 0 && navigator.onLine) {
               const soonestDelay = Math.max(1000, Math.min(...nextRetryTimes))
               retryTimerRef.current = setTimeout(() => {
                 syncComplaints()

@@ -13,7 +13,6 @@ import { uploadComplaintPhoto, uploadComplaintAudio, deleteComplaintEvidence, li
 import { getWardById } from '@/utils/wardBoundaries'
 import { resolveJurisdictionRouting } from './wardRouting'
 import { applyOptimisticMutation, generateIdempotencyKey } from '@/utils/offlineConcurrency'
-import { computeSlaDeadlineTimestamp, getSlaHoursForCategory } from '@/config/slaRules'
 
 
 export function normalizePhotoFile(complaint) {
