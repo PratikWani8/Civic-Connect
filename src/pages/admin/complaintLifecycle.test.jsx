@@ -69,10 +69,12 @@ vi.mock('firebase/firestore', () => ({
     })),
   updateDoc: async (key, data) => runtime.store.write(key, { ...runtime.store.read(key), ...data }),
   onSnapshot: (_ref, callback) => {
-    runtime.listeners.push(callback)
+    if (_ref === 'issues') callback({ docs: [] })
+    else runtime.listeners.push(callback)
     return vi.fn()
   },
   getDoc: async () => ({ exists: () => false }),
+  increment: value => ({ increment: value }),
   serverTimestamp: () => 'server-time',
 }))
 vi.mock('@/contexts/LanguageContext', () => {
@@ -157,6 +159,10 @@ function setup(action) {
     runtime.listeners.at(-1)(snapshot(original))
 
     if (action.open) {
+      const tree = instance.render()
+      const trigger = action.label === 'rejection'
+        ? buttons(tree, action.open)[0]
+        : nodes(tree).find(node => node.props?.['data-testid'] === action.open)
       const trigger = nodes(instance.render()).find(
         node =>
           node.props?.['data-testid'] === action.open ||
@@ -215,6 +221,16 @@ it('keeps the department, event and notice unchanged on a rejected assignment an
 
   runtime.store.failCommit = null
   await departmentSelect(ui).props.onValueChange('Electricity')
+  const complaint = runtime.store.read(path)
+  expect(complaint).toEqual({
+    ...ui.original, department: 'Electricity', updatedAt: 'server-time',
+    auditEventCount: 1, auditChainHeadHash: expect.stringMatching(/^[0-9a-f]{64}$/),
+  })
+  expect(events()).toEqual([expect.objectContaining({
+    sequence: 1, eventHash: complaint.auditChainHeadHash,
+    action: 'Department assigned', actorUid: 'citizen-1', previousStatus: 'Pending', newStatus: 'Pending',
+    remarks: 'Department assigned: Electricity', timestamp: 'server-time',
+  })])
   expect(runtime.store.read(path)).toMatchObject({
     ...ui.original,
     department: 'Electricity',
@@ -338,6 +354,7 @@ for (const action of actions) {
       auditEventCount: 1,
     })
     expect(runtime.store.read(path).auditChainHeadHash).toMatch(/^[0-9a-f]{64}$/)
+    const expectedNotices = [expect.objectContaining({
     expect(notices()[0]).toEqual({
       title: action.title, type: 'status_update', issueId: ui.original.complaintId,
       recipientUid: action.label === 'reopening' ? null : 'citizen-1',
@@ -348,6 +365,14 @@ for (const action of actions) {
       message: expect.stringContaining(
         action.label === 'progression' ? action.to : 'Needs follow-up',
       ),
+    })]
+    if (action.label === 'reopening') {
+      expectedNotices.push(expect.objectContaining({
+        recipientRole: 'department_lead', type: 'sla_escalation',
+        issueId: ui.original.complaintId, priority: 'urgent',
+      }))
+    }
+    expect(notices()).toEqual(expectedNotices)
     })
     expect(toast.success).toHaveBeenCalledOnce()
     if (action.reason) expect(dialog(ui.instance.render(), action)).toBeUndefined()
@@ -451,7 +476,6 @@ describe('Issue #220: Admin Complaint Details Audit Timeline Integration', () =>
     runtime.store = createTransactionStore({ [path]: original })
     const instance = mount(AdminComplaintDetailsPage)
     // First listener is for events sub-collection, second is for complaint doc
-    runtime.listeners.find(cb => typeof cb === 'function')
     const complaintListener = runtime.listeners.at(-1)
     complaintListener(snapshot(original))
 

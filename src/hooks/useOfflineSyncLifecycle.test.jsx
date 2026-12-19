@@ -3,7 +3,7 @@
 import { StrictMode, act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import OfflineSyncManager from '@/components/common/OfflineSyncManager'
+import SyncStatusPill from '@/components/common/SyncStatusPill'
 import { useOfflineSync } from './useOfflineSync'
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
@@ -146,7 +146,7 @@ describe('useOfflineSync lifecycle and retryTimerRef regression', () => {
     await act(async () => {
       root.render(
         <StrictMode>
-          <OfflineSyncManager />
+          <SyncStatusPill />
         </StrictMode>
       )
     })

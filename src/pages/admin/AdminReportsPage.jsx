@@ -7,7 +7,6 @@ import {
   Download,
   FileText,
   Flag,
-  GitMerge,
   LoaderCircle,
   Search,
   Share2,
@@ -25,7 +24,7 @@ import {
   REPORTS_PAGE_SIZE,
   subscribeToReportsPage,
 } from '@/firebase/adminReportsQuery'
-import { toCsv, downloadCsv, formatDateStamp } from '@/utils/csv'
+import { exportComplaintsToCSV, formatReportDate } from '@/utils/csvExporter'
 import { PageHeader } from '@/components/common/PageHeader'
 import { ComplaintCardSkeleton } from '@/components/common/ComplaintCardSkeleton'
 import { ConnectionErrorBanner } from '@/components/common/ConnectionErrorBanner'
@@ -46,10 +45,6 @@ import {
   buildWorkerPortalUrl,
   buildWhatsAppShareUrl,
 } from '@/firebase/workerOtpDispatch'
-import {
-  findNearbyActiveMasterTickets,
-  mergeIntoMasterTicket,
-} from '@/firebase/complaintMerge'
 import {
   Select,
   SelectContent,
@@ -107,37 +102,6 @@ const categoryTranslationKeys = {
   'Illegal Construction': 'categoryIllegalConstruction',
   'Traffic Issues': 'categoryTrafficIssues',
   Other: 'categoryOther',
-}
-
-function formatDate(ts, language) {
-  if (!ts?.toDate) return ''
-
-  return ts.toDate().toLocaleDateString(
-    language === 'hi' ? 'hi-IN' : 'en-US',
-    { month: 'short', day: 'numeric', year: 'numeric' }
-  )
-}
-
-const csvHeaders = [
-  'Tracking ID',
-  'Title',
-  'Category',
-  'Department',
-  'Status',
-  'Address',
-  'Created Date',
-]
-
-function toCsvRow(complaint, language) {
-  return [
-    getDisplayId(complaint),
-    complaint.title || '',
-    complaint.category || '',
-    complaint.department || 'Not assigned',
-    complaint.status || '',
-    complaint.address || '',
-    formatDate(complaint.createdAt, language),
-  ]
 }
 
 const allCategories = [
@@ -455,9 +419,7 @@ export function AdminReportsPage() {
         return
       }
 
-      const csv = toCsv(csvHeaders, rows.map((row) => toCsvRow(row, language)))
-
-      downloadCsv(`civic-reports-${formatDateStamp(new Date())}.csv`, csv)
+      exportComplaintsToCSV(rows, language)
 
       toast.success(
         t(rows.length === 1 ? 'reportsExportedSingular' : 'reportsExported')
@@ -1073,7 +1035,7 @@ export function AdminReportsPage() {
                       <span className="font-medium text-gray-700 dark:text-gray-300">
                         {t('date')}:
                       </span>{' '}
-                      {formatDate(complaint.createdAt, language) || '-'}
+                      {formatReportDate(complaint.createdAt, language) || '-'}
                     </p>
 
                     {complaint.status !== 'Resolved' && complaint.status !== 'Rejected' && (

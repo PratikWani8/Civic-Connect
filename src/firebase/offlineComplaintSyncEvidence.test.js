@@ -26,6 +26,7 @@ vi.mock('firebase/firestore', () => ({
     if (runtime.deny) throw Object.assign(new Error('denied'), { code: 'permission-denied' })
     return runtime.store.runTransaction(...args)
   },
+  Timestamp: { fromDate: date => ({ seconds: Math.floor(date.getTime() / 1000) }) },
   serverTimestamp: () => 'server-time',
 }))
 

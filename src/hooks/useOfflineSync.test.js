@@ -105,6 +105,7 @@ vi.mock('firebase/firestore', () => ({
     data: () => runtime.store.read(key),
   }),
   runTransaction: (...args) => runtime.store.runTransaction(...args),
+  Timestamp: { fromDate: date => ({ seconds: Math.floor(date.getTime() / 1000) }) },
   serverTimestamp: () => 'server-time',
 }))
 
