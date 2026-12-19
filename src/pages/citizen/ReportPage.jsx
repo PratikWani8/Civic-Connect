@@ -44,7 +44,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
-import { DepartmentCrest, CategoryAvatar } from '@/components/common/DepartmentCrest'
+import { CategoryAvatar } from '@/components/common/DepartmentCrest'
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select'
@@ -1000,7 +1000,7 @@ const cleanAddress = sanitizeText(address)
               </div>
 
               <div className="space-y-2">
-                <Label>{t('category')} *</Label>
+                <Label htmlFor="complaint-category">{t('category')} *</Label>
                 <Select
                   value={category}
                   onValueChange={(val) => {
@@ -1008,7 +1008,7 @@ const cleanAddress = sanitizeText(address)
                     setHasAcknowledgedDuplicate(false)
                   }}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger id="complaint-category" aria-required="true">
                     <SelectValue placeholder={t('selectCategory')} />
                   </SelectTrigger>
                   <SelectContent>
