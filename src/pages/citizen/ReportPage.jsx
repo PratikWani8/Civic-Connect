@@ -1,12 +1,12 @@
 
 import { enqueueOfflineSubmission } from '@/utils/offlineSyncQueue'
-import { saveOfflineDraftWithIdb } from '@/utils/idbOfflineDrafts'
+import { saveComplaintDraft, getSavedComplaintDrafts, removeOfflineDraftWithIdb } from '@/utils/idbOfflineDrafts'
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { useNavigate, Link } from 'react-router-dom'
+import { useNavigate, useSearchParams, Link } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   MapPin, Send, AlertTriangle, ExternalLink, ThumbsUp, Check,
-  Loader2, Clock, Camera, Trash2, X,
+  Loader2, Clock, Camera, Trash2, X, Save,
 } from 'lucide-react'
 import {
   collection, doc, getDocFromServer, runTransaction, serverTimestamp, query, where, getDocs,
@@ -133,6 +133,10 @@ export function ReportPage() {
   const { user } = useAuth()
   const { t } = useLanguage()
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const requestedDraftId = searchParams.get("draft")
+  const [editingDraftId, setEditingDraftId] = useState(null)
+  const [savingDraft, setSavingDraft] = useState(false)
 
   const [category, setCategory] = useState('')
   const [title, setTitle] = useState('')
@@ -197,6 +201,69 @@ export function ReportPage() {
   const [triageSeverity, setTriageSeverity] = useState(null)
   const [aiAutoPopulated, setAiAutoPopulated] = useState(false)
   const triageRequestId = useRef(0)
+
+  // Restore a saved draft when the citizen opens /report?draft=<localId>.
+  useEffect(() => {
+    if (!user?.uid || !requestedDraftId) return
+
+    let cancelled = false
+
+    const restoreDraft = async () => {
+      try {
+        const drafts = await getSavedComplaintDrafts(user.uid)
+        const draft = drafts.find((item) => item.localId === requestedDraftId)
+
+        if (!draft || cancelled) {
+          if (!cancelled) toast.error('Saved draft not found.')
+          return
+        }
+
+        setEditingDraftId(draft.localId)
+        setCategory(draft.category || '')
+        setTitle(draft.title || '')
+        setDescription(draft.description || '')
+        setSourceLanguage(draft.sourceLanguage || 'auto')
+        setAddress(draft.address || '')
+        setLatitude(draft.latitude == null ? '' : String(draft.latitude))
+        setLongitude(draft.longitude == null ? '' : String(draft.longitude))
+        setTriageSeverity(draft.triageSeverity || draft.severity || null)
+        setAiTriageResult(draft.aiTriageResult || null)
+
+        const storedPhoto = draft.photoBlob || draft.photoFile || null
+        if (storedPhoto) {
+          const restoredPhoto = storedPhoto instanceof File
+            ? storedPhoto
+            : new File([storedPhoto], draft.photoName || 'saved-evidence', {
+                type: draft.photoType || storedPhoto.type || 'image/jpeg',
+              })
+          setPhotoFile(restoredPhoto)
+          setPhotoPreview(URL.createObjectURL(restoredPhoto))
+        }
+
+        if (draft.voiceNote) {
+          setVoiceNote(draft.voiceNote)
+        } else if (draft.audioBlob) {
+          setVoiceNote({
+            blob: draft.audioBlob,
+            durationSeconds: draft.audioDuration || 0,
+            contentType: draft.audioMimeType || draft.audioBlob.type,
+            transcript: draft.audioTranscript || '',
+            speechLanguage: draft.speechLanguage || '',
+          })
+        }
+
+        toast.success('Saved draft restored.')
+      } catch (error) {
+        console.error('Unable to restore complaint draft:', error)
+        toast.error('Could not load the saved draft.')
+      }
+    }
+
+    void restoreDraft()
+    return () => {
+      cancelled = true
+    }
+  }, [user?.uid, requestedDraftId])
 
   const [checkingDuplicates, setCheckingDuplicates] = useState(false)
   const [nearbyDuplicates, setNearbyDuplicates] = useState([])
@@ -528,6 +595,45 @@ export function ReportPage() {
     }
   }
 
+  const handleSaveDraft = async () => {
+    if (!user?.uid || savingDraft || submitting) return
+
+    setSavingDraft(true)
+    try {
+      const saved = await saveComplaintDraft({
+        localId: editingDraftId,
+        userId: user.uid,
+        category,
+        title,
+        description,
+        sourceLanguage,
+        address,
+        latitude: latitude.trim() === '' ? null : Number(latitude),
+        longitude: longitude.trim() === '' ? null : Number(longitude),
+        photoFile: photoFile || null,
+        photoName: photoFile?.name || null,
+        photoType: photoFile?.type || null,
+        voiceNote: voiceNote || null,
+        aiTriageResult: aiTriageResult || null,
+        triageSeverity: triageSeverity || null,
+        severity: triageSeverity || null,
+      })
+
+      setEditingDraftId(saved.localId)
+      if (requestedDraftId !== saved.localId) {
+        navigate(`/report?draft=${encodeURIComponent(saved.localId)}`, {
+          replace: true,
+        })
+      }
+      toast.success('Complaint draft saved on this device.')
+    } catch (error) {
+      console.error('Unable to save complaint draft:', error)
+      toast.error('Could not save the draft. Please try again.')
+    } finally {
+      setSavingDraft(false)
+    }
+  }
+
   const handleSubmit = async (e) => {
     e.preventDefault()
 
@@ -591,7 +697,7 @@ const cleanAddress = sanitizeText(address)
           }
         }
 
-        const queuedRecord = await saveOfflineDraftWithIdb({
+        const queuedRecord = await enqueueOfflineSubmission({
           title: cleanTitle,
           description: cleanDescription,
           originalTitle: cleanTitle,
@@ -625,8 +731,9 @@ const cleanAddress = sanitizeText(address)
           upvoterUids: [],
           mergedTicketIds: [],
         })
-        await enqueueOfflineSubmission(queuedRecord).catch(() => {})
 
+        if (editingDraftId) await removeOfflineDraftWithIdb(editingDraftId)
+        setEditingDraftId(null)
         recordSubmissionTimestamp(user.uid, Date.now())
         setCooldownRemaining(COOLDOWN_SECONDS)
         isSubmittingRef.current = false
@@ -832,6 +939,8 @@ const cleanAddress = sanitizeText(address)
         throw commitError
       }
 
+      if (editingDraftId) await removeOfflineDraftWithIdb(editingDraftId)
+      setEditingDraftId(null)
       recordSubmissionTimestamp(user?.uid, Date.now())
       setCooldownRemaining(COOLDOWN_SECONDS)
       isSubmittingRef.current = false
@@ -1590,6 +1699,23 @@ const cleanAddress = sanitizeText(address)
                   </motion.div>
                 )}
               </AnimatePresence>
+
+              <div className="flex flex-col-reverse gap-2 sm:flex-row">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="flex-1 gap-2 h-11"
+                  onClick={handleSaveDraft}
+                  disabled={savingDraft || submitting}
+                >
+                  {savingDraft ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Save className="h-4 w-4" />
+                  )}
+                  {savingDraft ? 'Saving draft...' : editingDraftId ? 'Update Draft' : 'Save Draft'}
+                </Button>
+              </div>
 
               <motion.div whileTap={{ scale: 0.98 }}>
                 <Button

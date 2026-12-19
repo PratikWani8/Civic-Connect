@@ -6,6 +6,7 @@ import { withOfflineSyncLock } from '@/utils/syncLock'
 import * as offlineQueue from '@/utils/offlineQueue'
 import {
   SYNC_STATES,
+  QUEUE_CHANGE_EVENT,
   calculateBackoffMs,
   getPendingSubmissionsForSync,
   getQueuedSubmissions,
@@ -43,9 +44,13 @@ export function useOfflineSync() {
     }
 
     try {
-      const count = await offlineQueue.getOfflineComplaintCount(user.uid)
+      const [primaryItems, legacyCount] = await Promise.all([
+        getQueuedSubmissions(user.uid),
+        offlineQueue.getOfflineComplaintCount(user.uid),
+      ])
+
       if (isMountedRef.current) {
-        setPendingCount(count)
+        setPendingCount(primaryItems.length + legacyCount)
       }
     } catch (error) {
       console.error('Unable to read offline complaint queue:', error)
@@ -206,6 +211,7 @@ export function useOfflineSync() {
 
     window.addEventListener('online', handleOnline)
     window.addEventListener('offline', handleOffline)
+    window.addEventListener(QUEUE_CHANGE_EVENT, handleQueueChange)
     window.addEventListener('offline-queue-updated', handleQueueChange)
     runSafely(refreshQueue, 'Initial offline queue refresh failed')
     runSafely(syncComplaints, 'Initial offline synchronization failed')
@@ -215,6 +221,7 @@ export function useOfflineSync() {
       clearRetryTimer()
       window.removeEventListener('online', handleOnline)
       window.removeEventListener('offline', handleOffline)
+      window.removeEventListener(QUEUE_CHANGE_EVENT, handleQueueChange)
       window.removeEventListener('offline-queue-updated', handleQueueChange)
     }
   }, [refreshQueue, syncComplaints, clearRetryTimer])

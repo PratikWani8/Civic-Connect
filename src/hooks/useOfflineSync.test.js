@@ -61,6 +61,7 @@ vi.mock('@/utils/offlineQueue', () => ({
   updateOfflineComplaintStatus: async () => true,
 }))
 vi.mock('@/utils/offlineSyncQueue', () => ({
+  QUEUE_CHANGE_EVENT: 'civic-offline-queue-changed',
   SYNC_STATES: { QUEUED: 'queued', SYNCING: 'syncing', FAILED: 'failed' },
   calculateBackoffMs: vi.fn(() => 2000),
   getPendingSubmissionsForSync: vi.fn(async () => []),
