@@ -8,15 +8,14 @@ import { Toaster } from 'react-hot-toast'
 import { LanguageProvider } from '@/contexts/LanguageContext'
 import KeyboardShortcutsModal from '@/components/common/KeyboardShortcutsModal'
 
-
-import { useOfflineSync } from '@/hooks/useOfflineSync'
+import { useSyncStatus } from '@/hooks/useSyncStatus'
+import { OfflineSyncProvider } from '@/contexts/OfflineSyncContext'
 import OfflineBanner from '@/components/common/OfflineBanner'
 import SyncStatusPill from '@/components/common/SyncStatusPill'
 import AccessibilityBar from '@/components/common/AccessibilityBar'
 
-
-function OfflineSyncController() {
-  const sync = useOfflineSync()
+function OfflineIndicators() {
+  const sync = useSyncStatus()
   return (
     <>
       <OfflineBanner key={sync.userId} userId={sync.userId} queuedCount={sync.pendingCount} onSyncNow={sync.syncComplaints} />
@@ -32,26 +31,28 @@ function App() {
         <ThemeProvider>
           <LanguageProvider>
             <AuthProvider>
-              <SpotlightProvider>
-                <OfflineSyncController />
-                <KeyboardShortcutsModal />
-                <div className="app-viewport">
-                  <AccessibilityBar />
-                  <AppRoutes />
-                </div>
+              <OfflineSyncProvider>
+                <SpotlightProvider>
+                  <OfflineIndicators />
+                  <KeyboardShortcutsModal />
+                  <div className="app-viewport">
+                    <AccessibilityBar />
+                    <AppRoutes />
+                  </div>
 
-                <Toaster
-                  position="top-right"
-                  toastOptions={{
-                    duration: 3000,
-                    style: {
-                      borderRadius: '12px',
-                      padding: '12px 16px',
-                      fontSize: '14px',
-                    },
-                  }}
-                />
-              </SpotlightProvider>
+                  <Toaster
+                    position="top-right"
+                    toastOptions={{
+                      duration: 3000,
+                      style: {
+                        borderRadius: '12px',
+                        padding: '12px 16px',
+                        fontSize: '14px',
+                      },
+                    }}
+                  />
+                </SpotlightProvider>
+              </OfflineSyncProvider>
             </AuthProvider>
           </LanguageProvider>
         </ThemeProvider>
@@ -59,6 +60,5 @@ function App() {
     </MotionConfig>
   )
 }
-
 
 export default App
