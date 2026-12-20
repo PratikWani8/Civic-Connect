@@ -176,7 +176,7 @@ export async function saveOfflineComplaint(complaint) {
 }
 
 // Retrieve all pending complaints.
-export async function getPendingComplaints(userId) {
+export async function getPendingComplaints(userId, includeAll = false) {
   const db = await openDatabase()
 
   return new Promise((resolve, reject) => {
@@ -192,7 +192,7 @@ export async function getPendingComplaints(userId) {
           // Auto-recover stale syncing complaints if sync timed out (e.g. tab closed mid-sync)
           const isStaleSyncing = complaint.syncStatus === 'syncing' &&
             (!complaint.syncAttemptAt || (now - new Date(complaint.syncAttemptAt).getTime() > 120000))
-          return (isPending || isStaleSyncing) && (!userId || complaint.userId === userId)
+          return (includeAll || isPending || isStaleSyncing) && (!userId || complaint.userId === userId)
         }
       )
 
