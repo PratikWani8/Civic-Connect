@@ -1,3 +1,5 @@
+import { WARD_POLICY } from '@/config/wardScoring'
+import { analyticsCoverage, coverageText } from '@/utils/municipalAnalytics'
 import { useState, useMemo } from 'react'
 import {
   Activity,
@@ -5,19 +7,14 @@ import {
   Clock,
   CheckCircle2,
   AlertTriangle,
-  Download,
   FileSpreadsheet,
   FileText,
-  Filter,
   Layers,
-  MapPin,
-  TrendingUp,
   Building,
   RotateCcw,
 } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
 import {
   calculateWardHealthScorecards,
   exportWardScorecardsCsv,
@@ -42,6 +39,8 @@ const DEFAULT_CATEGORIES = [
 
 export function WardHealthScorecard({
   complaints = [],
+  source = {},
+  policy = WARD_POLICY,
   loading = false,
   error = null,
   onRetry,
@@ -71,17 +70,21 @@ export function WardHealthScorecard({
       timeWindow,
       category,
       resolutionSpeed,
-    })
-  }, [complaints, wards, timeWindow, category, resolutionSpeed])
+    }, source.updatedAt, policy)
+  }, [complaints, wards, timeWindow, category, resolutionSpeed, source.updatedAt, policy])
+
+  const coverage = analyticsCoverage(source, filteredComplaints.length, {
+    timeWindow, category, resolutionSpeed,
+  }, citywideSummary.policyVersion)
 
   const hotspotAnalytics = useMemo(() => {
     const complaintsInScope = Array.isArray(filteredComplaints) ? filteredComplaints : []
-    const summary = summarizeHotspotsAndBreachRisk(complaintsInScope)
+    const summary = summarizeHotspotsAndBreachRisk(complaintsInScope, { nowMs: source.updatedAt })
     const forecasts = complaintsInScope
       .filter((complaint) => String(complaint?.status || '').toLowerCase() !== 'resolved')
       .map((complaint) => ({
         complaint,
-        forecast: forecastSlaBreachRisk(complaint),
+        forecast: forecastSlaBreachRisk(complaint, { nowMs: source.updatedAt }),
       }))
     const highRiskIds = new Set(
       forecasts
@@ -102,11 +105,11 @@ export function WardHealthScorecard({
       visibleClusters,
       highRiskComplaintCount: highRiskIds.size,
     }
-  }, [filteredComplaints, highRiskOnly])
+  }, [filteredComplaints, highRiskOnly, source.updatedAt])
 
   const handleExportCsv = () => {
     try {
-      exportWardScorecardsCsv(wardScorecards, { timeWindow, category, resolutionSpeed })
+      exportWardScorecardsCsv(wardScorecards, coverage.filters, new Date(), coverage)
       toast.success('Ward Infrastructure Health CSV exported')
     } catch (err) {
       console.error('CSV export error:', err)
@@ -121,7 +124,8 @@ export function WardHealthScorecard({
       downloadWardScorecardsPdf({
         wardScorecards,
         citywideSummary,
-        filters: { timeWindow, category, resolutionSpeed },
+        filters: coverage.filters,
+        coverage,
       })
       toast.success('Ward Executive Summary PDF exported')
     } catch (err) {
@@ -210,6 +214,9 @@ export function WardHealthScorecard({
 
   return (
     <div className="space-y-6">
+      <p className="break-words text-xs text-gray-600 dark:text-gray-300" data-testid="ward-coverage">
+        {coverageText(coverage)} · {citywideSummary.scoredWardCount} {citywideSummary.scoredWardCount === 1 ? 'ward' : 'wards'} scored · {citywideSummary.unassignedCount} reports without a matched ward
+      </p>
       {/* Analytics & Predictive Filters Toolbar */}
       <Card>
         <CardContent className="p-4 sm:p-5">
@@ -341,11 +348,11 @@ export function WardHealthScorecard({
                   Municipal Health Score
                 </p>
                 <p className="text-2xl font-bold text-gray-900 dark:text-white mt-1">
-                  {citywideSummary.citywideHealthScore}
+                  {citywideSummary.citywideHealthScore ?? 'N/A'}
                   <span className="text-xs font-normal text-gray-500 ml-1">/ 100</span>
                 </p>
                 <p className="text-[11px] text-emerald-600 dark:text-emerald-400 mt-1 font-medium">
-                  {citywideSummary.citywideHealthScore >= 80 ? 'Grade A - Optimal' : 'Grade B - Stable'}
+                  {citywideSummary.healthGrade === 'N/A' ? 'Insufficient data' : 'Grade ' + citywideSummary.healthGrade}
                 </p>
               </div>
               <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary-50 dark:bg-primary-900/40 text-primary-600">
@@ -363,11 +370,11 @@ export function WardHealthScorecard({
                   Avg Resolution Time (ART)
                 </p>
                 <p className="text-2xl font-bold text-gray-900 dark:text-white mt-1">
-                  {citywideSummary.averageResolutionTimeHours}
+                  {citywideSummary.averageResolutionTimeHours ?? 'N/A'}
                   <span className="text-xs font-normal text-gray-500 ml-1">hrs</span>
                 </p>
                 <p className="text-[11px] text-gray-500 mt-1">
-                  {citywideSummary.resolvedComplaints} tickets resolved
+                  {citywideSummary.durationCount} of {citywideSummary.resolvedComplaints} resolutions timed
                 </p>
               </div>
               <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 dark:bg-blue-900/40 text-blue-600">
@@ -385,10 +392,10 @@ export function WardHealthScorecard({
                   SLA Compliance Rate
                 </p>
                 <p className="text-2xl font-bold text-gray-900 dark:text-white mt-1">
-                  {citywideSummary.slaComplianceRate}%
+                  {citywideSummary.slaComplianceRate == null ? 'N/A' : citywideSummary.slaComplianceRate + '%'}
                 </p>
                 <p className="text-[11px] text-emerald-600 dark:text-emerald-400 mt-1 font-medium">
-                  Citywide Target &gt; 85%
+                  {citywideSummary.slaCount} with SLA data
                 </p>
               </div>
               <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-50 dark:bg-emerald-900/40 text-emerald-600">
@@ -406,11 +413,11 @@ export function WardHealthScorecard({
                   Citizen Satisfaction (CSI)
                 </p>
                 <p className="text-2xl font-bold text-gray-900 dark:text-white mt-1">
-                  {citywideSummary.citizenSatisfactionStars}
+                  {citywideSummary.citizenSatisfactionStars ?? 'N/A'}
                   <span className="text-xs font-normal text-gray-500 ml-1">/ 5.0</span>
                 </p>
                 <p className="text-[11px] text-amber-600 dark:text-amber-400 mt-1 font-medium">
-                  ★ Verified Citizen Reviews
+                  {citywideSummary.ratedCount} citizen ratings
                 </p>
               </div>
               <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-amber-50 dark:bg-amber-900/40 text-amber-600">
@@ -431,7 +438,7 @@ export function WardHealthScorecard({
                 Predictive Civic Heatmap & Ward Health Cartography
               </CardTitle>
               <CardDescription className="text-xs">
-                Density clustering and color-coded ward infrastructure grades (Green: Grade A, Blue: Grade B, Amber: Grade C, Red: Grade D)
+                Hotspots and ward grades. Grey indicates insufficient data.
               </CardDescription>
             </div>
             <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -453,19 +460,13 @@ export function WardHealthScorecard({
                 {highRiskOnly ? 'Show all hotspots' : 'High breach risk'}
               </Button>
             </div>
-            <div className="flex items-center gap-2 text-xs">
-              <span className="inline-flex items-center gap-1">
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" /> Grade A (&ge;85)
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <span className="w-2.5 h-2.5 rounded-full bg-blue-500" /> Grade B (70-84)
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <span className="w-2.5 h-2.5 rounded-full bg-amber-500" /> Grade C (55-69)
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <span className="w-2.5 h-2.5 rounded-full bg-red-500" /> Grade D (&lt;55)
-              </span>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              {policy.grades.map(({ healthGrade, healthColor, min }, index) => (
+                <span key={healthGrade} className="inline-flex items-center gap-1">
+                  <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: healthColor }} />
+                  Grade {healthGrade} ({min}-{index ? policy.grades[index - 1].min - 1 : 100})
+                </span>
+              ))}
             </div>
           </div>
         </CardHeader>
@@ -534,10 +535,10 @@ export function WardHealthScorecard({
                           {w.wardId}: {w.wardName}
                         </p>
                         <p className="text-[11px] font-semibold" style={{ color: w.healthColor }}>
-                          Grade {w.healthGrade} Health Score: {w.healthScore}/100
+                          Grade {w.healthGrade} Health Score: {w.healthScore ?? 'N/A'}/100
                         </p>
                         <p className="text-[10px] text-stone-600">
-                          ART: {w.averageResolutionTimeHours}h | SLA: {w.slaComplianceRate}%
+                          ART: {w.averageResolutionTimeHours == null ? 'N/A' : w.averageResolutionTimeHours + 'h'} | SLA: {w.slaComplianceRate == null ? 'N/A' : w.slaComplianceRate + '%'}
                         </p>
                       </div>
                     </Tooltip>
@@ -546,15 +547,15 @@ export function WardHealthScorecard({
                         <div className="flex items-center justify-between border-b pb-1">
                           <span className="font-mono font-bold text-xs">{w.wardId}</span>
                           <span className="text-xs font-semibold px-2 py-0.5 rounded bg-gray-100">
-                            Grade {w.healthGrade} ({w.healthScore}/100)
+                            Grade {w.healthGrade} ({w.healthScore ?? 'N/A'}/100)
                           </span>
                         </div>
                         <h4 className="font-bold text-sm text-stone-900 leading-snug">{w.wardName}</h4>
                         <div className="text-xs space-y-1 text-stone-700">
                           <p>Total Complaints: {w.totalIssues} ({w.resolvedIssues} Resolved)</p>
-                          <p>Avg Resolution Time: {w.averageResolutionTimeHours} hrs</p>
-                          <p>SLA Compliance: {w.slaComplianceRate}%</p>
-                          <p>Citizen Satisfaction: {w.citizenSatisfactionStars} / 5.0</p>
+                          <p>Avg Resolution Time: {w.averageResolutionTimeHours ?? 'N/A'} hrs</p>
+                          <p>SLA Compliance: {w.slaComplianceRate == null ? 'N/A' : w.slaComplianceRate + '%'}</p>
+                          <p>Citizen Satisfaction: {w.citizenSatisfactionStars ?? 'N/A'} / 5.0</p>
                           <p className="text-amber-800 font-medium">Budget: {w.budgetPriority}</p>
                         </div>
                       </div>
@@ -613,7 +614,7 @@ export function WardHealthScorecard({
                       Grade {w.healthGrade}
                     </span>
                     <span className="text-lg font-black text-gray-900 dark:text-white leading-none">
-                      {w.healthScore}
+                      {w.healthScore ?? 'N/A'}
                       <span className="text-xs font-normal text-gray-400">/100</span>
                     </span>
                   </div>
@@ -624,19 +625,19 @@ export function WardHealthScorecard({
                   <div>
                     <p className="text-[11px] text-gray-500 dark:text-gray-400">Avg Resolution</p>
                     <p className="text-sm font-bold text-gray-900 dark:text-white mt-0.5">
-                      {w.averageResolutionTimeHours}h
+                      {w.averageResolutionTimeHours == null ? 'N/A' : w.averageResolutionTimeHours + 'h'}
                     </p>
                   </div>
                   <div>
                     <p className="text-[11px] text-gray-500 dark:text-gray-400">SLA Compliance</p>
                     <p className="text-sm font-bold text-gray-900 dark:text-white mt-0.5">
-                      {w.slaComplianceRate}%
+                      {w.slaComplianceRate == null ? 'N/A' : w.slaComplianceRate + '%'}
                     </p>
                   </div>
                   <div>
                     <p className="text-[11px] text-gray-500 dark:text-gray-400">Satisfaction</p>
                     <p className="text-sm font-bold text-amber-600 dark:text-amber-400 mt-0.5">
-                      ★ {w.citizenSatisfactionStars}
+                      {w.fallbackStars ? 'Unrated (score uses ' + w.fallbackStars + ')' : w.citizenSatisfactionStars ?? 'N/A'}
                     </p>
                   </div>
                 </div>

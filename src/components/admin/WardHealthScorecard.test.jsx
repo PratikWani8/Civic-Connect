@@ -44,7 +44,7 @@ vi.mock('react-leaflet', () => ({
   ),
   Tooltip: ({ children }) => <div data-testid="map-tooltip">{children}</div>,
   Popup: ({ children }) => <div data-testid="map-popup">{children}</div>,
-  Marker: ({ children }) => <div data-testid="map-marker">{children}</div>,
+  Marker: ({ children, ...props }) => <div data-testid={props['data-testid']}>{children}</div>,
 }))
 
 vi.mock('@/utils/wardScorecardPdf', () => ({
