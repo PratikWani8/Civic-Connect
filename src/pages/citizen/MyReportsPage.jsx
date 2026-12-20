@@ -1,17 +1,13 @@
-import {
-  getReportQueryCache,
-  setReportQueryCache,
-} from '@/utils/reportQueryCache'
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { Search, MapPin, CalendarDays, Eye, Pencil, Trash2 } from 'lucide-react'
-import { collection, query, where, onSnapshot, doc, deleteDoc } from 'firebase/firestore'
+import { doc, deleteDoc } from 'firebase/firestore'
 import { db } from '@/firebase/services'
 import { getDisplayId } from '@/firebase/complaintId'
-import { isUnconfirmedEmpty } from '@/firebase/snapshot'
 import { useAuth } from '@/hooks/useAuth'
-import { sortByCreatedAtDesc } from '@/utils/sortByCreatedAtDesc'
+import { useCitizenComplaints } from '@/hooks/useCitizenComplaints'
+import { useComplaintEdit } from '@/hooks/useComplaintEdit'
 import { PageHeader } from '@/components/common/PageHeader'
 import { ComplaintCardSkeleton } from '@/components/common/ComplaintCardSkeleton'
 import { ConnectionErrorBanner } from '@/components/common/ConnectionErrorBanner'
@@ -31,7 +27,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import toast from 'react-hot-toast'
-import { useComplaintEditSave } from '@/hooks/useComplaintEditSave'
 import { useLanguage } from '@/contexts/LanguageContext'
 
 const statusVariant = {
@@ -70,125 +65,25 @@ export function MyReportsPage() {
   const navigate = useNavigate()
   const { t, language } = useLanguage()
 
-  const [complaints, setComplaints] = useState([])
-  const [loading, setLoading] = useState(true)
-  const [loadError, setLoadError] = useState(false)
-  const [reloadKey, setReloadKey] = useState(0)
+  const { complaints, loading, loadError, setReloadKey } = useCitizenComplaints(user, {
+    useCache: true,
+    timeoutMs: 8000,
+  })
+  const {
+    editTarget,
+    setEditTarget,
+    editTitle,
+    setEditTitle,
+    editDescription,
+    setEditDescription,
+    editAddress,
+    setEditAddress,
+    savingEdit,
+    openEdit,
+    handleEditSave,
+  } = useComplaintEdit(user?.uid)
   const [searchQuery, setSearchQuery] = useState('')
   const [deleteTarget, setDeleteTarget] = useState(null)
-  const [editTarget, setEditTarget] = useState(null)
-  const [editTitle, setEditTitle] = useState('')
-  const [editDescription, setEditDescription] = useState('')
-  const [editAddress, setEditAddress] = useState('')
-
-  const { savingEdit, saveEdit } = useComplaintEditSave()
-useEffect(() => {
-  if (!user) {
-    setComplaints([])
-    setLoading(false)
-    setLoadError(false)
-    return
-  }
-
-  let active = true
-  let receivedServerSnapshot = false
-  let hasDisplayedData = false
-
-  setComplaints([])
-  setLoading(true)
-  setLoadError(false)
-
-  getReportQueryCache(user.uid)
-    .then((cachedReports) => {
-      if (
-        !active ||
-        receivedServerSnapshot ||
-        hasDisplayedData ||
-        !cachedReports
-      ) {
-        return
-      }
-
-      hasDisplayedData = true
-      setComplaints(cachedReports)
-      setLoading(false)
-      setLoadError(false)
-    })
-    .catch((error) => {
-      console.warn('MyReports cache read failed:', error)
-    })
-
-  const q = query(
-    collection(db, 'issues'),
-    where('reportedBy', '==', user.uid)
-  )
-
-  const timeoutId = setTimeout(() => {
-    if (!active || receivedServerSnapshot) return
-
-    setLoading(false)
-
-    if (!hasDisplayedData) {
-      setLoadError(true)
-    }
-  }, 8000)
-
-  const unsubscribe = onSnapshot(
-    q,
-    { includeMetadataChanges: true },
-    (snapshot) => {
-      if (!active) return
-
-      if (!snapshot.metadata.fromCache) {
-        receivedServerSnapshot = true
-        clearTimeout(timeoutId)
-      }
-
-      if (isUnconfirmedEmpty(snapshot)) {
-        if (!navigator.onLine && !hasDisplayedData) {
-          setLoadError(true)
-          setLoading(false)
-        }
-        return
-      }
-
-      const list = sortByCreatedAtDesc(
-        snapshot.docs.map((document) => ({
-          id: document.id,
-          ...document.data(),
-        }))
-      )
-
-      hasDisplayedData = true
-      setComplaints(list)
-      setLoadError(false)
-      setLoading(false)
-
-      if (!snapshot.metadata.fromCache) {
-        setReportQueryCache(user.uid, list).catch((error) => {
-          console.warn('MyReports cache write failed:', error)
-        })
-      }
-    },
-    (error) => {
-      if (!active) return
-
-      console.error('MyReports Firestore error:', error)
-      clearTimeout(timeoutId)
-      setLoading(false)
-
-      if (!hasDisplayedData) {
-        setLoadError(true)
-      }
-    }
-  )
-
-  return () => {
-    active = false
-    clearTimeout(timeoutId)
-    unsubscribe()
-  }
-}, [user, reloadKey])
   const filtered = complaints.filter(
     (r) =>
       r.title?.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -208,25 +103,6 @@ useEffect(() => {
 
     setDeleteTarget(null)
   }
-
-  const openEdit = (complaint) => {
-    setEditTarget(complaint)
-    setEditTitle(complaint.title)
-    setEditDescription(complaint.description)
-    setEditAddress(complaint.address)
-  }
-
-  const handleEditSave = () =>
-    saveEdit(
-      editTarget,
-      {
-        title: editTitle,
-        description: editDescription,
-        address: editAddress,
-      },
-      user?.uid,
-      () => setEditTarget(null)
-    )
 
   const getStatusLabel = (status) => {
     const key = statusTranslationKeys[status]
