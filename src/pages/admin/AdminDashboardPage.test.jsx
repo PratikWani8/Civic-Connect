@@ -110,7 +110,7 @@ describe('AdminDashboardPage data loading', () => {
 
     expect(constraints).toContainEqual({
       kind: 'limit',
-      n: 200,
+      n: 201, // one extra document distinguishes a full window from a truncated one
     })
 
     const verificationConstraints = rt.listeners[1].q.constraints

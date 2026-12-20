@@ -1,3 +1,4 @@
+import { summarizeComplaints, ratingOf, roundOne } from './municipalAnalytics'
 import { parseCoordinates } from './geo'
 import { parseTimestamp, isSlaBreached } from './sla'
 
@@ -29,14 +30,13 @@ export function scrubPiiText(text) {
  * Strips all personally identifiable information (names, emails, phones, UIDs)
  * and fuzzes coordinates to a ~100m grid (3 decimal places).
  */
-export function anonymizeComplaintRecord(complaint = {}) {
+export function anonymizeComplaintRecord(complaint = {}, nowMs = Date.now()) {
   const coords = parseCoordinates(complaint)
   const fuzzedLat = coords ? fuzzCoordinate(coords.lat, 3) : null
   const fuzzedLng = coords ? fuzzCoordinate(coords.lng, 3) : null
 
   const created = parseTimestamp(complaint.createdAt)
   const resolved = parseTimestamp(complaint.resolvedAt)
-  const rating = Number(complaint.feedback?.rating ?? complaint.resolutionFeedback?.rating)
 
   return {
     id: complaint.complaintId || complaint.id || 'UNKNOWN',
@@ -45,7 +45,7 @@ export function anonymizeComplaintRecord(complaint = {}) {
     department: complaint.department || 'General Municipal Operations',
     status: complaint.status || 'Pending',
     priority: complaint.priority || complaint.severity || 'Medium',
-    wardId: complaint.wardId || complaint.ward || 'WARD-01',
+    wardId: complaint.wardId || complaint.ward || null,
     wardName: complaint.wardName || complaint.wardId || 'Ward',
     zoneName: complaint.zoneName || '',
     latitude: fuzzedLat,
@@ -54,21 +54,21 @@ export function anonymizeComplaintRecord(complaint = {}) {
       Number(complaint.upvotesCount) || 0,
       Number(complaint.endorsementCount) || 0
     ),
-    slaBreached: isSlaBreached(complaint),
-    satisfactionRating: Number.isFinite(rating) && rating >= 1 && rating <= 5 ? rating : null,
-    createdAt: created ? created.toISOString() : null,
-    resolvedAt: resolved ? resolved.toISOString() : null,
+    slaBreached: isSlaBreached(complaint, nowMs),
+    satisfactionRating: ratingOf(complaint),
+    createdAt: created ? new Date(created).toISOString() : null,
+    resolvedAt: resolved ? new Date(resolved).toISOString() : null,
   }
 }
 
 /**
  * Builds an RFC 7946 GeoJSON FeatureCollection from anonymized complaints.
  */
-export function buildPublicComplaintsGeoJson(complaints = []) {
+export function buildPublicComplaintsGeoJson(complaints = [], nowMs = Date.now()) {
   const features = []
 
   for (const raw of Array.isArray(complaints) ? complaints : []) {
-    const clean = anonymizeComplaintRecord(raw)
+    const clean = anonymizeComplaintRecord(raw, nowMs)
     if (clean.latitude === null || clean.longitude === null) continue
 
     features.push({
@@ -106,91 +106,41 @@ export function buildPublicComplaintsGeoJson(complaints = []) {
 /**
  * Computes citywide KPIs, Ward Equity Index, and Department Accountability Leaderboard.
  */
-export function computeTransparencyMetrics(complaints = []) {
-  const scrubbed = (Array.isArray(complaints) ? complaints : []).map(anonymizeComplaintRecord)
-  const totalIssues = scrubbed.length
-  const resolvedIssues = scrubbed.filter((c) => c.status === 'Resolved')
-  const totalResolved = resolvedIssues.length
-  const resolutionRate = totalIssues > 0 ? Math.round((totalResolved / totalIssues) * 100) : 0
-
+export function computeTransparencyMetrics(complaints = [], nowMs = Date.now()) {
+  const records = Array.isArray(complaints) ? complaints : []
+  const scrubbed = records.map(item => anonymizeComplaintRecord(item, nowMs))
+  const city = summarizeComplaints(records, nowMs)
   const deptMap = new Map()
   const wardMap = new Map()
-
-  for (const item of scrubbed) {
-    const dept = item.department || 'General Municipal Operations'
-    if (!deptMap.has(dept)) {
-      deptMap.set(dept, {
-        department: dept,
-        totalIssues: 0,
-        resolvedIssues: 0,
-        slaCompliantCount: 0,
-        resolutionHoursSum: 0,
-        resolutionHoursCount: 0,
-        ratingSum: 0,
-        ratingCount: 0,
-      })
-    }
-    const dEntry = deptMap.get(dept)
-    dEntry.totalIssues += 1
-    if (!item.slaBreached) dEntry.slaCompliantCount += 1
-    if (item.status === 'Resolved') {
-      dEntry.resolvedIssues += 1
-      if (item.createdAt && item.resolvedAt) {
-        const hrs = Math.max(
-          0.1,
-          (new Date(item.resolvedAt).getTime() - new Date(item.createdAt).getTime()) / 3600000
-        )
-        dEntry.resolutionHoursSum += hrs
-        dEntry.resolutionHoursCount += 1
-      }
-    }
-    if (item.satisfactionRating !== null) {
-      dEntry.ratingSum += item.satisfactionRating
-      dEntry.ratingCount += 1
-    }
-
-    const ward = item.wardId || 'WARD-01'
-    if (!wardMap.has(ward)) {
-      wardMap.set(ward, { total: 0, resolved: 0 })
-    }
-    const wEntry = wardMap.get(ward)
-    wEntry.total += 1
-    if (item.status === 'Resolved') wEntry.resolved += 1
+  for (const [index, item] of scrubbed.entries()) {
+    if (!deptMap.has(item.department)) deptMap.set(item.department, [])
+    deptMap.get(item.department).push(records[index])
+    if (!item.wardId) continue
+    if (!wardMap.has(item.wardId)) wardMap.set(item.wardId, { total: 0, resolved: 0 })
+    const ward = wardMap.get(item.wardId)
+    ward.total++
+    if (item.status === 'Resolved') ward.resolved++
   }
 
-  const departmentLeaderboard = Array.from(deptMap.values())
-    .map((d) => {
-      const slaComplianceRate =
-        d.totalIssues > 0 ? Math.round((d.slaCompliantCount / d.totalIssues) * 100) : 100
-      const avgResolutionHours =
-        d.resolutionHoursCount > 0
-          ? Math.round((d.resolutionHoursSum / d.resolutionHoursCount) * 10) / 10
-          : 0
-      const avgSatisfactionStars =
-        d.ratingCount > 0 ? Math.round((d.ratingSum / d.ratingCount) * 10) / 10 : 0
-      return {
-        department: d.department,
-        totalIssues: d.totalIssues,
-        resolvedIssues: d.resolvedIssues,
-        slaComplianceRate,
-        avgResolutionHours,
-        avgSatisfactionStars,
-        ratingCount: d.ratingCount,
-      }
-    })
-    .sort((a, b) => {
-      if (b.slaComplianceRate !== a.slaComplianceRate) {
-        return b.slaComplianceRate - a.slaComplianceRate
-      }
-      return b.avgSatisfactionStars - a.avgSatisfactionStars
-    })
+  const departmentLeaderboard = Array.from(deptMap, ([department, items]) => {
+    const metrics = summarizeComplaints(items, nowMs)
+    return {
+      department, totalIssues: metrics.total, resolvedIssues: metrics.resolved,
+      slaComplianceRate: metrics.slaComplianceRate,
+      avgResolutionHours: metrics.averageResolutionTimeHours,
+      avgSatisfactionStars: metrics.avgRating, ratingCount: metrics.ratedCount,
+    }
+  }).sort((a, b) => {
+    const difference = (b.slaComplianceRate ?? -1) - (a.slaComplianceRate ?? -1)
+    return difference || (b.avgSatisfactionStars ?? -1) - (a.avgSatisfactionStars ?? -1)
+  })
 
   // Ward Equity Index (0-100): measures parity of resolution rates across active wards
   const wardRates = Array.from(wardMap.values())
     .filter((w) => w.total > 0)
     .map((w) => (w.resolved / w.total) * 100)
 
-  let wardEquityIndex = 100
+  let wardEquityIndex = null
   if (wardRates.length > 1) {
     const mean = wardRates.reduce((s, v) => s + v, 0) / wardRates.length
     const variance =
@@ -199,20 +149,12 @@ export function computeTransparencyMetrics(complaints = []) {
     wardEquityIndex = Math.max(0, Math.min(100, Math.round(100 - stdDev)))
   }
 
-  const allResHours = departmentLeaderboard
-    .filter((d) => d.avgResolutionHours > 0)
-    .map((d) => d.avgResolutionHours)
-  const avgCitywideResolutionHours =
-    allResHours.length > 0
-      ? Math.round((allResHours.reduce((s, v) => s + v, 0) / allResHours.length) * 10) / 10
-      : 0
-
   return {
     scrubbedComplaints: scrubbed,
-    totalIssues,
-    totalResolved,
-    resolutionRate,
-    avgCitywideResolutionHours,
+    totalIssues: city.total,
+    totalResolved: city.resolved,
+    resolutionRate: city.resolutionRate == null ? null : roundOne(city.resolutionRate),
+    avgCitywideResolutionHours: city.averageResolutionTimeHours,
     wardEquityIndex,
     departmentLeaderboard,
   }
