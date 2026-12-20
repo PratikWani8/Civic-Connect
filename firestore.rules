@@ -32,9 +32,32 @@ service cloud.firestore {
       allow create: if isAuthenticated() &&
                     request.resource.data.reportedBy == request.auth.uid &&
                     request.resource.data.status == 'Pending';
-      allow update: if (isAuthenticated() && resource.data.reportedBy == request.auth.uid &&
-                        resource.data.status == 'Pending' &&
-                        request.resource.data.status == 'Pending') || isAdmin();
+      allow update: if isAdmin() ||
+        (
+          isAuthenticated() &&
+          resource.data.reportedBy == request.auth.uid &&
+          resource.data.status == 'Pending' &&
+          request.resource.data.status == 'Pending'
+        ) ||
+        (
+          isAuthenticated() &&
+          resource.data.reportedBy == request.auth.uid &&
+          resource.data.status == 'Resolved' &&
+          !('feedback' in resource.data) &&
+          request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['feedback', 'updatedAt']) &&
+          request.resource.data.feedback.keys()
+            .hasAll(['rating', 'comment', 'submittedBy', 'submittedAt']) &&
+          request.resource.data.feedback.keys()
+            .hasOnly(['rating', 'comment', 'submittedBy', 'submittedAt']) &&
+          request.resource.data.feedback.rating is int &&
+          request.resource.data.feedback.rating >= 1 &&
+          request.resource.data.feedback.rating <= 5 &&
+          request.resource.data.feedback.comment is string &&
+          request.resource.data.feedback.comment.size() <= 2000 &&
+          request.resource.data.feedback.submittedBy == request.auth.uid &&
+          request.resource.data.feedback.submittedAt is timestamp
+        );
       allow delete: if isAuthenticated() && resource.data.reportedBy == request.auth.uid &&
                     resource.data.status == 'Pending';
 

@@ -261,24 +261,47 @@ export function ComplaintDetailsPage() {
   }
 
   const handleSubmitFeedback = async () => {
-    if (rating < 1 || rating > 5) {
+    if (!user?.uid || !complaint || complaint.reportedBy !== user.uid) {
+      toast.error('Only the complaint owner can submit feedback')
+      return
+    }
+
+    if (complaint.status !== 'Resolved') {
+      toast.error('Feedback can only be submitted for resolved complaints')
+      return
+    }
+
+    if (complaint.feedback) {
+      toast.error('Feedback has already been submitted')
+      return
+    }
+
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
       toast.error('Please select a star rating from 1 to 5')
       return
     }
+
+    const comment = feedbackComment.trim()
+    if (comment.length > 2000) {
+      toast.error('Feedback comments must be 2000 characters or fewer')
+      return
+    }
+
     setSubmittingFeedback(true)
     try {
-      await updateDoc(doc(db, 'issues', id), {
+      await updateDoc(doc(db, 'issues', complaint.id), {
         feedback: {
           rating,
-          comment: feedbackComment.trim(),
+          comment,
+          submittedBy: user.uid,
           submittedAt: serverTimestamp(),
         },
         updatedAt: serverTimestamp(),
       })
       toast.success('Thank you for your feedback!')
     } catch (err) {
-      toast.error('Failed to submit feedback')
-      console.error(err)
+      toast.error('Unable to submit feedback. Please refresh and try again.')
+      console.error('Feedback submission failed:', err)
     } finally {
       setSubmittingFeedback(false)
     }
