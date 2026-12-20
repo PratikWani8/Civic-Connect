@@ -42,10 +42,19 @@ export function useOfflineSync() {
 
     try {
       const items = await getQueuedSubmissions(user.uid)
+      const uniqueIds = new Set(
+        (Array.isArray(items) ? items : [])
+          .filter((item) => item && !item.isDraft && item.recordType !== 'draft')
+          .map((item) => item.localId)
+          .filter(Boolean)
+      )
       if (isMountedRef.current && auth.currentUser?.uid === user.uid) {
-        setPendingCount(items.length)
+        setPendingCount(uniqueIds.size)
       }
     } catch (error) {
+      if (isMountedRef.current && auth.currentUser?.uid === user.uid) {
+        setHasFailed(true)
+      }
       console.error('Unable to read offline complaint queue:', error)
     }
   }, [user?.uid])
