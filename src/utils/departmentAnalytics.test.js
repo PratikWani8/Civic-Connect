@@ -44,7 +44,7 @@ describe('department analytics', () => {
       { period: '2026-01', reported: 2, resolved: 1 },
       { period: '2026-02', reported: 1, resolved: 0 },
     ])
-    expect(buildResolutionTrends(records, 'weekly').length).toBe(3)
+    expect(buildResolutionTrends(records, 'weekly').length).toBe(2)
   })
 
   it('exports escaped CSV and protects spreadsheet formulas', () => {

@@ -618,6 +618,16 @@ service cloud.firestore {
       }
 
       // Immutable event audit trail sub-collection
+      // Immutable administrative audit trail.
+      match /adminAudit/{auditId} {
+        allow read: if isAdmin();
+        allow create: if isAdmin() &&
+                      request.resource.data.actorId == request.auth.uid &&
+                      request.resource.data.actorRole == 'admin' &&
+                      request.resource.data.complaintId == issueId;
+        allow update, delete: if false;
+      }
+
       match /events/{eventId} {
         function isValidEventSchema() {
           let data = request.resource.data;
@@ -980,6 +990,156 @@ service cloud.firestore {
         request.resource.data.get('activeComplaints', 0) >= 0 &&
         request.resource.data.get('activeComplaints', 0) <= resource.data.get('activeComplaints', 0)
       );
+    }
+
+    // ---------------------------------------------------------------------
+    // Underground Utility Conflict Intelligence (Restricted to Municipal Staff)
+    // Ordinary citizens cannot read or write sensitive infrastructure records.
+    // ---------------------------------------------------------------------
+
+    match /undergroundUtilities/{utilityId} {
+      function isValidUtility() {
+        let data = request.resource.data;
+        return data.keys().hasAll(['category', 'name', 'geometry', 'ownerDepartment', 'verificationStatus']) &&
+               data.category in ['water', 'drainage', 'electrical', 'gas', 'telecom', 'other'] &&
+               data.verificationStatus in ['verified', 'estimated', 'unverified'] &&
+               isNonEmptyString(data.name, 200) &&
+               isNonEmptyString(data.ownerDepartment, 120) &&
+               data.geometry is map;
+      }
+
+      allow read: if isAdmin() || isOfficer();
+      allow create, update: if isAdmin() && isValidUtility();
+      allow delete: if isAdmin();
+    }
+
+    match /excavationProjects/{excavationId} {
+      function isValidExcavation() {
+        let data = request.resource.data;
+        return data.keys().hasAll(['name', 'geometry', 'department', 'status']) &&
+               data.status in ['proposed', 'approved', 'in_progress', 'on_hold', 'completed', 'cancelled'] &&
+               isNonEmptyString(data.name, 200) &&
+               isNonEmptyString(data.department, 120) &&
+               data.geometry is map;
+      }
+
+      allow read: if isAdmin() || isOfficer();
+      allow create, update: if isAdmin() && isValidExcavation();
+      allow delete: if isAdmin();
+    }
+
+    match /utilityConflicts/{conflictId} {
+      function isValidConflictStatus(status) {
+        return status in [
+          'detected',
+          'under_investigation',
+          'mitigation_required',
+          'cleared_after_inspection',
+          'resolved',
+          'dismissed'
+        ];
+      }
+
+      allow read: if isAdmin() || isOfficer();
+      allow create: if isAdmin() && isValidConflictStatus(request.resource.data.get('status', 'detected'));
+      allow update: if (isAdmin() || isOfficer()) &&
+                       isValidConflictStatus(request.resource.data.get('status', 'detected'));
+      allow delete: if isAdmin();
+
+      match /history/{historyId} {
+        allow read: if isAdmin() || isOfficer();
+        // Audit history is append-only.
+        allow create: if isAdmin() || isOfficer();
+        allow update, delete: if false;
+      }
+    }
+
+    match /utilityConfig/{configId} {
+      allow read: if isAdmin() || isOfficer();
+      allow write: if isAdmin();
+    }
+
+    // ---------------------------------------------------------------------
+    // Accessible Route Intelligence & Barrier Mapping
+    // Citizens can read barriers, create reports, and submit community
+    // feedback counters. Only admins/officers can officially verify, reject,
+    // or change resolution status.
+    // ---------------------------------------------------------------------
+
+    match /accessibilityBarriers/{barrierId} {
+      function isValidBarrierCategory(cat) {
+        return cat in [
+          'blocked_sidewalk',
+          'missing_ramp',
+          'damaged_ramp',
+          'broken_footpath',
+          'tactile_paving',
+          'inaccessible_crossing',
+          'missing_curb_cut',
+          'stair_only',
+          'construction_obstruction',
+          'other'
+        ];
+      }
+
+      function isValidSeverity(sev) {
+        return sev in ['critical', 'high', 'medium', 'low'];
+      }
+
+      function isValidVerification(v) {
+        return v in ['pending', 'verified', 'rejected', 'requires_revalidation'];
+      }
+
+      function isValidResolution(r) {
+        return r in [
+          'reported',
+          'pending_verification',
+          'verified',
+          'under_investigation',
+          'resolution_in_progress',
+          'resolved',
+          'rejected',
+          'requires_revalidation'
+        ];
+      }
+
+      allow read: if isAuthenticated();
+
+      allow create: if isAuthenticated() &&
+                       isValidBarrierCategory(request.resource.data.category) &&
+                       isValidSeverity(request.resource.data.severity) &&
+                       request.resource.data.verificationStatus == 'pending' &&
+                       request.resource.data.resolutionStatus == 'reported' &&
+                       request.resource.data.reportedBy == request.auth.uid &&
+                       isNonEmptyString(request.resource.data.title, 200);
+
+      allow update: if (isAdmin() || isOfficer()) &&
+                       isValidVerification(request.resource.data.get('verificationStatus', 'pending')) &&
+                       isValidResolution(request.resource.data.get('resolutionStatus', 'reported')) &&
+                       isValidSeverity(request.resource.data.get('severity', 'medium'))
+                    || (
+                       isAuthenticated() &&
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                         'communityConfirmations',
+                         'communityRemovalReports',
+                         'communityFlags',
+                         'updatedAt'
+                       ])
+                    );
+
+      allow delete: if isAdmin();
+
+      match /history/{historyId} {
+        allow read: if isAuthenticated();
+        allow create: if isAuthenticated();
+        allow update, delete: if false;
+      }
+
+      match /evidence/{evidenceId} {
+        allow read: if isAuthenticated();
+        allow create: if isAuthenticated();
+        allow update, delete: if isAdmin();
+      }
     }
   }
 }

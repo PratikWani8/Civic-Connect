@@ -351,10 +351,12 @@ export function AdminComplaintDetailsPage() {
     )
 
     const unsubscribe = onSnapshot(workloadQuery, (snapshot) => {
-      const openComplaints = snapshot.docs.map((item) => ({
-        id: item.id,
-        ...item.data(),
-      }))
+      const openComplaints = Array.isArray(snapshot?.docs)
+        ? snapshot.docs.map((item) => ({
+            id: item.id,
+            ...item.data(),
+          }))
+        : []
       setDepartmentWorkload(getDepartmentWorkload(openComplaints))
     }, (error) => {
       console.error('Department workload subscription failed:', error)
@@ -514,6 +516,26 @@ export function AdminComplaintDetailsPage() {
       active = false
     }
   }, [])
+
+  useEffect(() => {
+    if (!id || !actorUid) return undefined
+
+    setAuditError(false)
+
+    const unsubscribe = subscribeToAdminAudit(
+      id,
+      entries => {
+        setAuditEntries(entries)
+        setAuditError(false)
+      },
+      error => {
+        console.error('Admin audit history error:', error)
+        setAuditError(true)
+      }
+    )
+
+    return unsubscribe
+  }, [id, actorUid])
 
   const handleStatusUpdate = async () => {
     const next = nextStatus[complaint.status]

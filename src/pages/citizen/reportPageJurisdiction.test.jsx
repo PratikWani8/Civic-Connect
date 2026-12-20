@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => {
 
 vi.mock('react-router-dom', () => ({
   useNavigate: () => mocks.navigate,
+  useSearchParams: () => [new URLSearchParams()],
   Link: ({ children, to }) => <a href={to}>{children}</a>,
 }))
 
@@ -35,6 +36,27 @@ vi.mock('react-hot-toast', () => ({ default: mocks.toast }))
 
 vi.mock('@/utils/offlineSyncQueue', () => ({
   enqueueOfflineSubmission: mocks.enqueueOfflineSubmission,
+}))
+
+vi.mock('@/utils/idbOfflineDrafts', () => ({
+  saveComplaintDraft: vi.fn(async (payload) => ({ localId: payload.localId || 'test-draft-id' })),
+  getSavedComplaintDrafts: vi.fn(async () => []),
+  removeOfflineDraftWithIdb: vi.fn(async () => {}),
+  saveOfflineDraftWithIdb: mocks.enqueueOfflineSubmission,
+  listOfflineDraftsWithIdb: vi.fn(async () => []),
+  countOfflineDraftsWithIdb: vi.fn(async () => 0),
+  subscribeOfflineDraftChanges: vi.fn(() => () => {}),
+}))
+
+vi.mock('@/firebase/translation', () => ({
+  translateComplaint: vi.fn(async () => ({
+    status: 'unavailable',
+    translatedTitle: null,
+    translatedDescription: null,
+    detectedLanguage: null,
+    translatedLanguage: 'en',
+    provider: null,
+  })),
 }))
 
 vi.mock('@/components/common/ComplaintLocationMap', () => ({
@@ -86,6 +108,8 @@ vi.mock('firebase/firestore', () => ({
   doc: vi.fn((_col, id) => ({ id: id || 'doc-id-123' })),
   runTransaction: mocks.runTransaction,
   serverTimestamp: () => ({ _type: 'serverTimestamp' }),
+  Timestamp: { fromDate: vi.fn((d) => ({ toDate: () => d })) },
+  increment: vi.fn((n) => n),
   query: vi.fn(),
   where: vi.fn(),
   getDocs: vi.fn(async () => ({ docs: [], forEach: vi.fn() })),
@@ -313,6 +337,8 @@ describe('ReportPage Jurisdiction & Ward Detection Integration (Issue #251)', ()
     const form = container.querySelector('form')
     await act(async () => {
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      await Promise.resolve()
+      await Promise.resolve()
     })
 
     expect(committedPayload).not.toBeNull()
@@ -370,6 +396,8 @@ describe('ReportPage Jurisdiction & Ward Detection Integration (Issue #251)', ()
     const form = container.querySelector('form')
     await act(async () => {
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      await Promise.resolve()
+      await Promise.resolve()
     })
 
     expect(mocks.enqueueOfflineSubmission).toHaveBeenCalled()

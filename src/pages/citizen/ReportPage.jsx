@@ -1,11 +1,12 @@
 import { enqueueOfflineSubmission } from '@/utils/offlineSyncQueue'
 import { prepareComplaint, submitOnlineComplaint } from '@/firebase/complaintSubmission'
+import { saveComplaintDraft, getSavedComplaintDrafts, removeOfflineDraftWithIdb } from '@/utils/idbOfflineDrafts'
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { useNavigate, Link } from 'react-router-dom'
+import { useNavigate, useSearchParams, Link } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   MapPin, Send, AlertTriangle, ExternalLink, ThumbsUp, Check,
-  Loader2, Clock, Camera, Trash2, X,
+  Loader2, Clock, Camera, Trash2, X, Save,
 } from 'lucide-react'
 import {
   collection, query, where, getDocs,
@@ -32,7 +33,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
-import { DepartmentCrest, CategoryAvatar } from '@/components/common/DepartmentCrest'
+import { CategoryAvatar } from '@/components/common/DepartmentCrest'
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select'
@@ -118,6 +119,10 @@ export function ReportPage() {
   const { user } = useAuth()
   const { t } = useLanguage()
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const requestedDraftId = searchParams.get("draft")
+  const [editingDraftId, setEditingDraftId] = useState(null)
+  const [savingDraft, setSavingDraft] = useState(false)
 
   const [category, setCategory] = useState('')
   const [title, setTitle] = useState('')
@@ -182,6 +187,69 @@ export function ReportPage() {
   const [triageSeverity, setTriageSeverity] = useState(null)
   const [aiAutoPopulated, setAiAutoPopulated] = useState(false)
   const triageRequestId = useRef(0)
+
+  // Restore a saved draft when the citizen opens /report?draft=<localId>.
+  useEffect(() => {
+    if (!user?.uid || !requestedDraftId) return
+
+    let cancelled = false
+
+    const restoreDraft = async () => {
+      try {
+        const drafts = await getSavedComplaintDrafts(user.uid)
+        const draft = drafts.find((item) => item.localId === requestedDraftId)
+
+        if (!draft || cancelled) {
+          if (!cancelled) toast.error('Saved draft not found.')
+          return
+        }
+
+        setEditingDraftId(draft.localId)
+        setCategory(draft.category || '')
+        setTitle(draft.title || '')
+        setDescription(draft.description || '')
+        setSourceLanguage(draft.sourceLanguage || 'auto')
+        setAddress(draft.address || '')
+        setLatitude(draft.latitude == null ? '' : String(draft.latitude))
+        setLongitude(draft.longitude == null ? '' : String(draft.longitude))
+        setTriageSeverity(draft.triageSeverity || draft.severity || null)
+        setAiTriageResult(draft.aiTriageResult || null)
+
+        const storedPhoto = draft.photoBlob || draft.photoFile || null
+        if (storedPhoto) {
+          const restoredPhoto = storedPhoto instanceof File
+            ? storedPhoto
+            : new File([storedPhoto], draft.photoName || 'saved-evidence', {
+                type: draft.photoType || storedPhoto.type || 'image/jpeg',
+              })
+          setPhotoFile(restoredPhoto)
+          setPhotoPreview(URL.createObjectURL(restoredPhoto))
+        }
+
+        if (draft.voiceNote) {
+          setVoiceNote(draft.voiceNote)
+        } else if (draft.audioBlob) {
+          setVoiceNote({
+            blob: draft.audioBlob,
+            durationSeconds: draft.audioDuration || 0,
+            contentType: draft.audioMimeType || draft.audioBlob.type,
+            transcript: draft.audioTranscript || '',
+            speechLanguage: draft.speechLanguage || '',
+          })
+        }
+
+        toast.success('Saved draft restored.')
+      } catch (error) {
+        console.error('Unable to restore complaint draft:', error)
+        toast.error('Could not load the saved draft.')
+      }
+    }
+
+    void restoreDraft()
+    return () => {
+      cancelled = true
+    }
+  }, [user?.uid, requestedDraftId])
 
   const [checkingDuplicates, setCheckingDuplicates] = useState(false)
   const [nearbyDuplicates, setNearbyDuplicates] = useState([])
@@ -491,7 +559,9 @@ export function ReportPage() {
               ...(upvoteResult?.upvotesCount !== undefined ? { upvotesCount: upvoteResult.upvotesCount } : {}),
               ...(upvoteResult?.upvoterUids !== undefined ? { upvoterUids: upvoteResult.upvoterUids } : {}),
               endorsementCount: endorseResult?.endorsementCount ?? c.endorsementCount,
-              endorsedBy: Array.from(new Set([...(c.endorsedBy || []), user.uid])),
+              endorsedBy: Array.isArray(endorseResult?.endorsedBy)
+                ? endorseResult.endorsedBy
+                : Array.from(new Set([...(c.endorsedBy || []), user.uid])),
             }
           : c)
       )
@@ -508,6 +578,45 @@ export function ReportPage() {
     } finally {
       pendingEndorsements.current.delete(complaint.id)
       setEndorsingMap((prev) => ({ ...prev, [complaint.id]: false }))
+    }
+  }
+
+  const handleSaveDraft = async () => {
+    if (!user?.uid || savingDraft || submitting) return
+
+    setSavingDraft(true)
+    try {
+      const saved = await saveComplaintDraft({
+        localId: editingDraftId,
+        userId: user.uid,
+        category,
+        title,
+        description,
+        sourceLanguage,
+        address,
+        latitude: latitude.trim() === '' ? null : Number(latitude),
+        longitude: longitude.trim() === '' ? null : Number(longitude),
+        photoFile: photoFile || null,
+        photoName: photoFile?.name || null,
+        photoType: photoFile?.type || null,
+        voiceNote: voiceNote || null,
+        aiTriageResult: aiTriageResult || null,
+        triageSeverity: triageSeverity || null,
+        severity: triageSeverity || null,
+      })
+
+      setEditingDraftId(saved.localId)
+      if (requestedDraftId !== saved.localId) {
+        navigate(`/report?draft=${encodeURIComponent(saved.localId)}`, {
+          replace: true,
+        })
+      }
+      toast.success('Complaint draft saved on this device.')
+    } catch (error) {
+      console.error('Unable to save complaint draft:', error)
+      toast.error('Could not save the draft. Please try again.')
+    } finally {
+      setSavingDraft(false)
     }
   }
 
@@ -562,6 +671,67 @@ export function ReportPage() {
       if (photoFile) {
         const validation = validateComplaintPhoto(photoFile)
         if (!validation.valid) throw new Error(validation.error)
+      if (!navigator.onLine) {
+        if (photoFile) {
+          const photoValidation = validateComplaintPhoto(photoFile)
+          if (!photoValidation.valid) {
+            toast.error(photoValidation.error)
+            isSubmittingRef.current = false
+            setSubmitting(false)
+            return
+          }
+        }
+
+        const queuedRecord = await enqueueOfflineSubmission({
+          title: cleanTitle,
+          description: cleanDescription,
+          originalTitle: cleanTitle,
+          originalDescription: cleanDescription,
+          category: cleanCategory,
+          address: cleanAddress,
+          latitude: latitude ? parseFloat(latitude) : null,
+          longitude: longitude ? parseFloat(longitude) : null,
+          userId: user.uid,
+          photoFile: photoFile || null,
+          audioBlob: voiceNote?.blob || null,
+          audioDuration: voiceNote?.durationSeconds || null,
+          audioMimeType: voiceNote?.contentType || null,
+          severity: triageSeverity || 'Medium',
+          priority: triageSeverity || 'Medium',
+          aiTriage: aiTriageResult ? {
+            category: aiTriageResult.category,
+            department: aiTriageResult.department,
+            confidence: aiTriageResult.confidence,
+            severity: aiTriageResult.severity,
+            source: aiTriageResult.source,
+            suggestedTitle: aiTriageResult.suggestedTitle,
+            suggestedDescription: aiTriageResult.suggestedDescription,
+          } : null,
+          wardId: resolvedJurisdiction?.wardId || null,
+          ward: resolvedJurisdiction?.wardId || null,
+          wardName: resolvedJurisdiction?.wardName || null,
+          zoneName: resolvedJurisdiction?.zoneName || null,
+          jurisdictionMeta: resolvedJurisdiction || null,
+          upvotesCount: 0,
+          upvoterUids: [],
+          mergedTicketIds: [],
+        })
+
+        if (editingDraftId) await removeOfflineDraftWithIdb(editingDraftId)
+        setEditingDraftId(null)
+        recordSubmissionTimestamp(user.uid, Date.now())
+        setCooldownRemaining(COOLDOWN_SECONDS)
+        isSubmittingRef.current = false
+        setSubmitting(false)
+
+        toast.success(
+          `Saved offline! Receipt ID: ${queuedRecord.localReceiptId}. Will auto-sync when online.`,
+          { duration: 6000 }
+        )
+        navigate('/my-reports', {
+          state: { offlineReceiptId: queuedRecord.localReceiptId },
+        })
+        return
       }
       const complaint = {
         ...fields,
@@ -601,6 +771,10 @@ export function ReportPage() {
         navigate('/complaint-confirmation', { state: { ...result, title } })
       }
       recordSubmissionTimestamp(user.uid, Date.now())
+
+      if (editingDraftId) await removeOfflineDraftWithIdb(editingDraftId)
+      setEditingDraftId(null)
+      recordSubmissionTimestamp(user?.uid, Date.now())
       setCooldownRemaining(COOLDOWN_SECONDS)
     } catch (err) {
       console.error('Complaint submission failed:', err)
@@ -654,7 +828,7 @@ export function ReportPage() {
               </div>
 
               <div className="space-y-2">
-                <Label>{t('category')} *</Label>
+                <Label htmlFor="complaint-category">{t('category')} *</Label>
                 <Select
                   value={category}
                   onValueChange={(val) => {
@@ -662,7 +836,7 @@ export function ReportPage() {
                     setHasAcknowledgedDuplicate(false)
                   }}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger id="complaint-category" aria-required="true">
                     <SelectValue placeholder={t('selectCategory')} />
                   </SelectTrigger>
                   <SelectContent>
@@ -1353,6 +1527,23 @@ export function ReportPage() {
                   </motion.div>
                 )}
               </AnimatePresence>
+
+              <div className="flex flex-col-reverse gap-2 sm:flex-row">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="flex-1 gap-2 h-11"
+                  onClick={handleSaveDraft}
+                  disabled={savingDraft || submitting}
+                >
+                  {savingDraft ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Save className="h-4 w-4" />
+                  )}
+                  {savingDraft ? 'Saving draft...' : editingDraftId ? 'Update Draft' : 'Save Draft'}
+                </Button>
+              </div>
 
               <motion.div whileTap={{ scale: 0.98 }}>
                 <Button

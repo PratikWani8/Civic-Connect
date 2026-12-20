@@ -37,6 +37,13 @@ vi.mock('@/utils/syncLock', () => ({
 }))
 
 vi.mock('@/utils/offlineMigration', () => ({ migrateOfflineSubmissions: async () => [] }))
+vi.mock('@/utils/offlineQueue', () => ({
+  getOfflineComplaintCount: vi.fn(async () => runtime.legacyCount),
+  getPendingComplaints: vi.fn(async () => []),
+  markComplaintSyncing: vi.fn(),
+  markComplaintPending: vi.fn(),
+  removeOfflineComplaint: vi.fn(),
+}))
 
 vi.mock('@/utils/offlineSyncQueue', () => {
   const SYNC_STATES = Object.freeze({
@@ -46,6 +53,7 @@ vi.mock('@/utils/offlineSyncQueue', () => {
   })
 
   return {
+    QUEUE_CHANGE_EVENT: 'civic-offline-queue-changed',
     SYNC_STATES,
     subscribeOfflineQueueChanges: () => () => {},
     calculateBackoffMs: (retryCount = 0, baseMs = 2000, maxMs = 300000) =>

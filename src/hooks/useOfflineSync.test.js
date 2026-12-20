@@ -53,6 +53,8 @@ vi.mock('@/firebase/storage', () => ({
 vi.mock('@/utils/offlineMigration', () => ({ migrateOfflineSubmissions: async () => [] }))
 vi.mock('@/utils/offlineSyncQueue', () => ({
   SYNC_STATES: { QUEUED: 'queued', SYNCING: 'syncing', CONFLICT: 'conflict', FAILED: 'failed' },
+  QUEUE_CHANGE_EVENT: 'civic-offline-queue-changed',
+  SYNC_STATES: { QUEUED: 'queued', SYNCING: 'syncing', FAILED: 'failed' },
   calculateBackoffMs: vi.fn(() => 2000),
   getPendingSubmissionsForSync: async uid => structuredClone([...runtime.pending.values()].filter(item => item.userId === uid)),
   getQueuedSubmissions: async uid => [...runtime.pending.values()].filter(item => item.userId === uid),
@@ -78,6 +80,8 @@ vi.mock('firebase/firestore', () => ({
   doc: (ref, ...parts) => ref === 'issues' ? { id: 'online' } : parts.length ? parts.join('/') : `${ref}/${++runtime.id}`,
   collection: (_db, name) => name,
   documentId: () => '__name__',
+  Timestamp: { fromDate: (d) => d },
+  increment: (n) => n,
   orderBy: () => [],
   startAt: value => ['startAt', value],
   limit: () => [],

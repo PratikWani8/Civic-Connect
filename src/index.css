@@ -111,6 +111,11 @@
   * {
     border-color: var(--civic-border);
   }
+
+  :focus-visible {
+    outline: 3px solid var(--civic-focus-ring);
+    outline-offset: 3px;
+  }
   html {
     scroll-behavior: smooth;
   }

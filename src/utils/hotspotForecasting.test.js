@@ -31,7 +31,7 @@ describe('hotspotForecasting DBSCAN & SLA breach prediction (Issue #368)', () =>
   })
 
   it('forecasts SLA breach risk levels accurately from elapsed age and department target', () => {
-    const nowMs = new Date('2026-12-07T12:00:00Z').getTime()
+    const nowMs = new Date('2026-12-07T17:00:00Z').getTime()
 
     const fresh = forecastSlaBreachRisk(
       { department: 'Roads', createdAt: new Date(nowMs - 2 * 3_600_000) },
@@ -54,7 +54,7 @@ describe('hotspotForecasting DBSCAN & SLA breach prediction (Issue #368)', () =>
   })
 
   it('summarizes hotspot clusters and active breach counts', () => {
-    const nowMs = new Date('2026-12-07T12:00:00Z').getTime()
+    const nowMs = new Date('2026-12-07T17:00:00Z').getTime()
     const summary = summarizeHotspotsAndBreachRisk(
       [
         { id: 'a1', latitude: 28.61, longitude: 77.2, status: 'Pending', department: 'Water', createdAt: new Date(nowMs - 10 * 3_600_000) },

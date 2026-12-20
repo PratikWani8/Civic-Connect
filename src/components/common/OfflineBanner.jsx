@@ -3,6 +3,7 @@ import { WifiOff, Inbox, RefreshCw } from 'lucide-react'
 import { useLanguage } from '@/contexts/LanguageContext'
 import { OfflineOutboxModal } from '@/components/citizen/OfflineOutboxModal'
 import { Button } from '@/components/ui/button'
+import { getSavedComplaintDrafts } from '@/utils/idbOfflineDrafts'
 
 export default function OfflineBanner({ userId, queuedCount = 0, onSyncNow }) {
   const [isOnline, setIsOnline] = useState(
@@ -10,6 +11,24 @@ export default function OfflineBanner({ userId, queuedCount = 0, onSyncNow }) {
   )
   const [outboxOpen, setOutboxOpen] = useState(false)
   const { t } = useLanguage()
+
+  const [queuedCount, setQueuedCount] = useState(0)
+  const [draftCount, setDraftCount] = useState(0)
+  const [outboxOpen, setOutboxOpen] = useState(false)
+  const { t } = useLanguage()
+
+  const activeUid = userId ?? auth?.currentUser?.uid ?? null
+
+  const refreshQueueCount = useCallback(async () => {
+    try {
+      const [items, drafts] = await Promise.all([getQueuedSubmissions(activeUid), getSavedComplaintDrafts(activeUid)])
+      setQueuedCount(items.length)
+      setDraftCount(drafts.length)
+    } catch {
+      setQueuedCount(0)
+      setDraftCount(0)
+    }
+  }, [activeUid])
 
   useEffect(() => {
     const handleOnline = () => setIsOnline(true)
@@ -24,7 +43,7 @@ export default function OfflineBanner({ userId, queuedCount = 0, onSyncNow }) {
     }
   }, [])
 
-  if (isOnline && queuedCount === 0 && !outboxOpen) return null
+  if (isOnline && queuedCount === 0 && draftCount === 0 && !outboxOpen) return null
 
   return (
     <>
@@ -41,7 +60,7 @@ export default function OfflineBanner({ userId, queuedCount = 0, onSyncNow }) {
             <WifiOff className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>{t('offlineMessage')}</span>
           </div>
-          {queuedCount > 0 && (
+          {(queuedCount > 0 || draftCount > 0) && (
             <Button
               type="button"
               size="sm"
@@ -50,11 +69,11 @@ export default function OfflineBanner({ userId, queuedCount = 0, onSyncNow }) {
               className="h-7 gap-1.5 text-xs bg-white/95 text-red-700 hover:bg-white"
             >
               <Inbox className="h-3.5 w-3.5" />
-              Outbox ({queuedCount})
+              Outbox ({queuedCount + draftCount})
             </Button>
           )}
         </div>
-      ) : queuedCount > 0 ? (
+      ) : queuedCount > 0 || draftCount > 0 ? (
         <div
           role="status"
           aria-live="polite"
@@ -63,7 +82,7 @@ export default function OfflineBanner({ userId, queuedCount = 0, onSyncNow }) {
         >
           <span className="inline-flex items-center gap-1.5">
             <Inbox className="h-3.5 w-3.5" />
-            {queuedCount} offline report{queuedCount === 1 ? '' : 's'} awaiting synchronization
+            {queuedCount > 0 ? queuedCount + ' offline report' + (queuedCount === 1 ? '' : 's') + ' awaiting synchronization' : draftCount + ' saved complaint draft' + (draftCount === 1 ? '' : 's') + ' on this device'}
           </span>
           <div className="flex items-center gap-2">
             <Button
