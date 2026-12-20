@@ -1,6 +1,7 @@
 
 import { listAll, ref, uploadBytes, uploadBytesResumable, getBytes, getDownloadURL, deleteObject } from 'firebase/storage'
 import { storage } from './services'
+import { compressImage } from '@/utils/imageCompression'
 
 export const MAX_PHOTO_SIZE_BYTES = 5 * 1024 * 1024 // 5MB
 export const ALLOWED_PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/jpg']
@@ -764,49 +765,8 @@ export async function uploadDisputeAudio(
 /**
  * Compresses an image file client-side via <canvas> before uploading to Firebase Cloud Storage.
  */
-export async function compressImageForWorker(file, { maxWidth = 1280, quality = 0.78 } = {}) {
-  if (!file || typeof document === 'undefined' || typeof Image === 'undefined') {
-    return file
-  }
-
-  return new Promise((resolve) => {
-    const reader = new FileReader()
-    reader.onload = () => {
-      const img = new Image()
-      img.onload = () => {
-        const scale = img.width > maxWidth ? maxWidth / img.width : 1
-        const width = Math.max(1, Math.round(img.width * scale))
-        const height = Math.max(1, Math.round(img.height * scale))
-        const canvas = document.createElement('canvas')
-        canvas.width = width
-        canvas.height = height
-        const ctx = canvas.getContext('2d')
-        if (!ctx) {
-          resolve(file)
-          return
-        }
-        ctx.drawImage(img, 0, 0, width, height)
-        canvas.toBlob(
-          (blob) => {
-            if (!blob) {
-              resolve(file)
-              return
-            }
-            const compressed = new File([blob], file.name || 'proof.jpg', {
-              type: 'image/jpeg',
-            })
-            resolve(compressed)
-          },
-          'image/jpeg',
-          quality
-        )
-      }
-      img.onerror = () => resolve(file)
-      img.src = reader.result
-    }
-    reader.onerror = () => resolve(file)
-    reader.readAsDataURL(file)
-  })
+export function compressImageForWorker(file, { maxWidth = 1280, quality = 0.78 } = {}) {
+  return compressImage(file, { maxWidth, quality, defaultFilename: 'proof.jpg' })
 }
 
 /**
