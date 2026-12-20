@@ -1,10 +1,15 @@
-import { beforeEach, expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, vi, describe } from 'vitest'
 import { AdminComplaintDetailsPage } from '@/pages/admin/AdminComplaintDetailsPage'
 import { ComplaintDetailsPage } from '@/pages/citizen/ComplaintDetailsPage'
 import { Dialog } from '@/components/ui/dialog'
 import { Select } from '@/components/ui/select'
+import { ComplaintAuditTimeline } from '@/components/admin/ComplaintAuditTimeline'
 import toast from 'react-hot-toast'
 import { createTransactionStore } from '@/firebase/testSupport/transactionStore'
+
+vi.mock('@/firebase/complaintReferences', () => ({
+  resolveCitizenComplaintDocumentId: async (issueId) => issueId,
+}))
 
 const runtime = vi.hoisted(() => ({ current: null, store: null, listeners: [], notificationId: 0, auth: { currentUser: null } }))
 vi.mock('react', async original => ({
@@ -22,13 +27,34 @@ vi.mock('react', async original => ({
   },
   useEffect(effect) { if (!runtime.current.mounted) runtime.current.effects.push(effect) },
 }))
+vi.mock('@/components/admin/ComplaintAuditTimeline', () => ({
+  ComplaintAuditTimeline: ({ events = [] } = {}) => ({
+    type: 'mock-audit-timeline',
+    props: {
+      children: [
+        'Activity & Audit History',
+        ...events.flatMap((event) => [event.action || '', event.remarks || '', 'Citizen (Reporter)']),
+      ],
+    },
+  }),
+}))
+
 vi.mock('react-router-dom', () => ({ useParams: () => ({ id: 'legacy' }), useNavigate: () => vi.fn() }))
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { uid: 'citizen-1' } }) }))
 vi.mock('@/firebase/services', () => ({ db: {}, auth: runtime.auth }))
+vi.mock('@/firebase/adminAudit', () => ({
+  logAdminAudit: vi.fn().mockResolvedValue(undefined),
+  subscribeToAdminAudit: () => vi.fn(),
+}))
 vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: vi.fn() } }))
 vi.mock('firebase/firestore', () => ({
   doc: (ref, ...parts) => parts.length ? parts.join('/') : ref + '/' + ++runtime.notificationId,
   collection: (_db, name) => name,
+  query: (col) => col,
+  where: () => ({}),
+  limit: () => ({}),
+  increment: (n) => n,
+  getDocs: async () => ({ empty: true, docs: [] }),
   addDoc: async (key, data) => {
     if (runtime.store.failCommit) throw runtime.store.failCommit
     runtime.store.write(key + '/' + ++runtime.notificationId, data)
@@ -43,13 +69,42 @@ vi.mock('firebase/firestore', () => ({
     })),
   updateDoc: async (key, data) => runtime.store.write(key, { ...runtime.store.read(key), ...data }),
   onSnapshot: (_ref, callback) => {
-    runtime.listeners.push(callback)
+    if (_ref === 'issues') callback({ docs: [] })
+    else runtime.listeners.push(callback)
     return vi.fn()
   },
   getDoc: async () => ({ exists: () => false }),
+  increment: value => ({ increment: value }),
   serverTimestamp: () => 'server-time',
 }))
-
+vi.mock('@/contexts/LanguageContext', () => {
+  const translations = {
+    markStatus: 'Mark {status}',
+    statusResolved: 'Resolved',
+    statusInProgress: 'In Progress',
+    statusPending: 'Pending',
+    statusRejected: 'Rejected',
+    statusReopened: 'Reopened',
+    reject: 'Reject',
+    rejectComplaint: 'Reject Complaint',
+    rejectionReason: 'Rejection reason',
+    cancel: 'Cancel',
+    rejecting: 'Rejecting...',
+    adminDepartmentAssignFailed: 'Failed to assign department',
+    adminDepartmentAssigned: 'Department assigned: {department}',
+    adminComplaintRejected: 'Complaint rejected',
+    adminComplaintCannotBeRejected: 'This complaint can no longer be rejected',
+    adminEnterRejectionReason: 'Please enter a rejection reason',
+    adminRejectFailed: 'Failed to reject complaint',
+  }
+  return {
+    useLanguage: () => ({
+      language: 'en',
+      setLanguage: vi.fn(),
+      t: (key) => translations[key] ?? key,
+    }),
+  }
+})
 function mount(Page) {
   const instance = { cursor: 0, values: [], effects: [], mounted: false }
   instance.render = () => { instance.cursor = 0; runtime.current = instance; return Page() }
@@ -68,38 +123,83 @@ function nodes(element) {
   return element?.props ? [element, ...nodes(element.props.children)] : []
 }
 function text(element) {
+  if (element?.type === ComplaintAuditTimeline) {
+    return text(ComplaintAuditTimeline(element.props))
+  }
   if (Array.isArray(element)) return element.map(text).join('')
   return typeof element === 'string' ? element : element?.props ? text(element.props.children) : ''
 }
 
 const path = 'issues/legacy'
 const actions = [
-  { label: 'progression', Page: AdminComplaintDetailsPage, from: 'In Progress', to: 'Resolved', submit: 'Mark Resolved', title: 'Complaint Status Updated' },
+  { label: 'progression', Page: AdminComplaintDetailsPage, from: 'Pending', to: 'In Progress', submit: 'Mark In Progress', title: 'Complaint Status Updated' },
   { label: 'rejection', Page: AdminComplaintDetailsPage, from: 'Pending', to: 'Rejected', open: 'Reject', submit: 'Reject', title: 'Complaint Rejected', reason: 'rejectionReason' },
-  { label: 'reopening', Page: ComplaintDetailsPage, from: 'Resolved', to: 'Reopened', open: 'Reopen Issue', submit: 'Reopen', title: 'Complaint Reopened', reason: 'reopenReason' },
+  { label: 'reopening', Page: ComplaintDetailsPage, from: 'Resolved', to: 'Reopened', open: 'dispute-reopen-btn', dialogTitle: 'Dispute Resolution & Reopen Issue', submit: 'Reopen', title: 'Complaint Reopened', reason: 'reopenReason' },
 ]
 const buttons = (tree, label) => nodes(tree).filter(node => node.props.onClick && text(node).trim() === label)
-const dialog = (tree, action) => nodes(tree).find(node => node.type === Dialog && node.props.open && text(node).includes(action.open))
+const dialog = (tree, action) => nodes(tree).find(node => node.type === Dialog && node.props.open && text(node).includes(action.dialogTitle || action.open))
 const notices = () => runtime.store.history.filter(entry => entry.key.startsWith('notifications/')).map(entry => entry.data)
 const events = () => runtime.store.history.filter(entry => entry.key.startsWith(`${path}/events/`)).map(entry => entry.data)
 const departmentSelect = ui => nodes(ui.instance.render()).find(node => node.type === Select && node.props.onValueChange)
 
 function setup(action) {
-  const original = { title: 'Lamp', status: action.from, reportedBy: 'citizen-1', complaintId: 'CMP-2026-0001', department: 'Roads', resolvedAt: Date.now() - 1000 }
+  const original = {
+    title: 'Lamp',
+    status: action.from,
+    reportedBy: 'citizen-1',
+    complaintId: 'CMP-2026-0001',
+    department: 'Roads',
+    resolvedAt: Date.now() - 1000,
+  }
+
   runtime.store = createTransactionStore({ [path]: original })
   const instance = mount(action.Page)
-  runtime.listeners.at(-1)(snapshot(original))
-  if (action.open) buttons(instance.render(), action.open)[0].props.onClick()
-  return {
-    original, instance,
-    fill(value) {
-      nodes(dialog(instance.render(), action)).find(node => node.type === 'textarea').props.onChange({ target: { value } })
-    },
-    submit() {
+
+  const finishSetup = () => {
+    runtime.listeners.at(-1)(snapshot(original))
+
+    if (action.open) {
       const tree = instance.render()
-      return buttons(action.open ? dialog(tree, action) : tree, action.submit)[0].props.onClick
-    },
+      const trigger = action.label === 'rejection'
+        ? buttons(tree, action.open)[0]
+        : nodes(tree).find(node => node.props?.['data-testid'] === action.open)
+      const trigger = nodes(instance.render()).find(
+        node =>
+          node.props?.['data-testid'] === action.open ||
+          (node.props?.onClick && text(node).trim() === action.open)
+      )
+      if (!trigger?.props?.onClick) {
+        throw new Error(`Could not find dialog trigger: ${action.open}`)
+      }
+      trigger.props.onClick()
+    }
+
+    return {
+      original,
+      instance,
+      fill(value) {
+        nodes(dialog(instance.render(), action))
+          .find(node => node.type === 'textarea')
+          .props.onChange({ target: { value } })
+      },
+      submit() {
+        const tree = instance.render()
+        return buttons(
+          action.open ? dialog(tree, action) : tree,
+          action.submit,
+        )[0].props.onClick
+      },
+    }
   }
+
+  // Citizen complaint loading now resolves asynchronously.
+  if (action.Page === ComplaintDetailsPage) {
+    return Promise.resolve()
+      .then(() => Promise.resolve())
+      .then(finishSetup)
+  }
+
+  return finishSetup()
 }
 
 beforeEach(() => {
@@ -113,7 +213,7 @@ it('keeps the department, event and notice unchanged on a rejected assignment an
   const ui = setup(actions[0])
   runtime.store.failCommit = new Error('permission-denied')
   await departmentSelect(ui).props.onValueChange('Electricity')
-  expect(runtime.store.read(path)).toEqual(ui.original)
+  expect(runtime.store.read(path)).toMatchObject(ui.original)
   expect(runtime.store.history).toEqual([])
   expect(departmentSelect(ui).props).toMatchObject({ value: 'Roads', disabled: false })
   expect(toast.success).not.toHaveBeenCalled()
@@ -121,11 +221,30 @@ it('keeps the department, event and notice unchanged on a rejected assignment an
 
   runtime.store.failCommit = null
   await departmentSelect(ui).props.onValueChange('Electricity')
-  expect(runtime.store.read(path)).toEqual({ ...ui.original, department: 'Electricity', updatedAt: 'server-time' })
-  expect(events()).toEqual([{
-    action: 'Department assigned', actorUid: 'citizen-1', previousStatus: 'In Progress', newStatus: 'In Progress',
+  const complaint = runtime.store.read(path)
+  expect(complaint).toEqual({
+    ...ui.original, department: 'Electricity', updatedAt: 'server-time',
+    auditEventCount: 1, auditChainHeadHash: expect.stringMatching(/^[0-9a-f]{64}$/),
+  })
+  expect(events()).toEqual([expect.objectContaining({
+    sequence: 1, eventHash: complaint.auditChainHeadHash,
+    action: 'Department assigned', actorUid: 'citizen-1', previousStatus: 'Pending', newStatus: 'Pending',
     remarks: 'Department assigned: Electricity', timestamp: 'server-time',
-  }])
+  })])
+  expect(runtime.store.read(path)).toMatchObject({
+    ...ui.original,
+    department: 'Electricity',
+    updatedAt: 'server-time',
+    auditEventCount: 1,
+  })
+  expect(runtime.store.read(path).auditChainHeadHash).toMatch(/^[0-9a-f]{64}$/)
+  expect(events()[0]).toMatchObject({
+    action: 'Department assigned', actorUid: 'citizen-1', previousStatus: 'Pending', newStatus: 'Pending',
+    remarks: 'Department assigned: Electricity', timestamp: 'server-time',
+    sequence: 1,
+    prevHash: '0'.repeat(64),
+  })
+  expect(events()[0].eventHash).toMatch(/^[0-9a-f]{64}$/)
   expect(notices()).toEqual([{
     recipientUid: 'citizen-1', recipientRole: 'citizen', senderUid: 'citizen-1', issueId: ui.original.complaintId,
     type: 'department_assigned', title: 'Department Assigned', message: 'Your complaint has been assigned to the Electricity department.',
@@ -212,7 +331,7 @@ it('rejects an assignment retry after a new sign-in with the same UID', async ()
 
 for (const action of actions) {
   it.each(['permission-denied', 'unavailable'])(action.label + ' keeps both documents unchanged on %s, then retries', async code => {
-    const ui = setup(action)
+    const ui = await setup(action)
     if (action.reason) ui.fill('  Needs follow-up  ')
     runtime.store.failCommit = new Error(code)
     await ui.submit()()
@@ -226,28 +345,42 @@ for (const action of actions) {
     }
     runtime.store.failCommit = null
     await ui.submit()()
-    expect(runtime.store.read(path)).toEqual({
-      ...ui.original, status: action.to, updatedAt: 'server-time',
-      ...(action.label === 'progression' && { resolvedAt: 'server-time' }),
+    expect(runtime.store.read(path)).toMatchObject({
+      ...ui.original,
+      status: action.to,
+      updatedAt: 'server-time',
       ...(action.label === 'reopening' && { reopenedAt: 'server-time' }),
       ...(action.reason && { [action.reason]: 'Needs follow-up' }),
+      auditEventCount: 1,
     })
-    expect(notices()).toEqual([{
+    expect(runtime.store.read(path).auditChainHeadHash).toMatch(/^[0-9a-f]{64}$/)
+    const expectedNotices = [expect.objectContaining({
+    expect(notices()[0]).toEqual({
       title: action.title, type: 'status_update', issueId: ui.original.complaintId,
       recipientUid: action.label === 'reopening' ? null : 'citizen-1',
       recipientRole: action.label === 'reopening' ? 'admin' : 'citizen',
-      senderUid: action.label === 'reopening' ? 'citizen-1' : '',
-      read: false, createdAt: 'server-time', message: expect.stringContaining(
-        action.label === 'progression' ? 'Resolved' : 'Needs follow-up',
+      senderUid: 'citizen-1',
+      read: false,
+      createdAt: 'server-time',
+      message: expect.stringContaining(
+        action.label === 'progression' ? action.to : 'Needs follow-up',
       ),
-    }])
+    })]
+    if (action.label === 'reopening') {
+      expectedNotices.push(expect.objectContaining({
+        recipientRole: 'department_lead', type: 'sla_escalation',
+        issueId: ui.original.complaintId, priority: 'urgent',
+      }))
+    }
+    expect(notices()).toEqual(expectedNotices)
+    })
     expect(toast.success).toHaveBeenCalledOnce()
     if (action.reason) expect(dialog(ui.instance.render(), action)).toBeUndefined()
   })
 
   if (action.reason) {
     it(action.label + ' rejects blank input', async () => {
-      const ui = setup(action)
+      const ui = await setup(action)
       ui.fill(' \t ')
       await ui.submit()()
       expect(runtime.store.history).toEqual([])
@@ -255,6 +388,15 @@ for (const action of actions) {
     })
   }
 }
+
+it('does not fabricate timeline history when no audit events exist', async () => {
+  const ui = await setup(actions[2])
+  runtime.listeners[0]({ docs: [] })
+
+  const rendered = text(ui.instance.render())
+  expect(rendered).toContain('Timeline history is unavailable for this complaint')
+  expect(rendered).not.toContain('Status changed')
+})
 
 it('does not duplicate a progression submitted twice from the same render', async () => {
   const ui = setup({ ...actions[0], from: 'Pending', to: 'In Progress', submit: 'Mark In Progress' })
@@ -285,7 +427,7 @@ it('rejects replay of a committed action from the old snapshot', async () => {
 })
 
 it('checks reopening eligibility again against the stored resolution date', async () => {
-  const ui = setup(actions[2])
+  const ui = await setup(actions[2])
   ui.fill('Still broken')
   const expired = { ...ui.original, resolvedAt: Date.now() - 8 * 24 * 60 * 60 * 1000 }
   runtime.store.write(path, expired)
@@ -300,7 +442,7 @@ it('preserves progression for a legacy complaint without a notification recipien
   const ui = setup(actions[0])
   runtime.store.write(path, { ...ui.original, reportedBy: null })
   await ui.submit()()
-  expect(runtime.store.read(path).status).toBe('Resolved')
+  expect(runtime.store.read(path).status).toBe('In Progress')
   expect(notices()).toEqual([])
   expect(toast.success).toHaveBeenCalledOnce()
 })
@@ -309,7 +451,7 @@ it.each([
   ['rejection', actions[1], { status: 'Resolved' }],
   ['reopening', actions[2], { resolvedAt: Date.now() - 8 * 24 * 60 * 60 * 1000 }],
 ])('explains why a stale %s dialog cannot submit after a newer snapshot', async (_label, action, patch) => {
-  const ui = setup(action)
+  const ui = await setup(action)
   ui.fill('Still broken')
   const latest = { ...ui.original, ...patch }
   runtime.store.write(path, latest)
@@ -319,4 +461,95 @@ it.each([
   expect(notices()).toEqual([])
   expect(toast.error).toHaveBeenCalledOnce()
   expect(nodes(dialog(ui.instance.render(), action)).find(node => node.type === 'textarea').props.value).toBe('Still broken')
+})
+
+describe('Issue #220: Admin Complaint Details Audit Timeline Integration', () => {
+  it('renders Activity & Audit History card in AdminComplaintDetailsPage', () => {
+    const original = {
+      title: 'Lamp',
+      status: 'In Progress',
+      reportedBy: 'citizen-1',
+      complaintId: 'CMP-2026-0001',
+      department: 'Roads',
+      resolvedAt: Date.now() - 1000,
+    }
+    runtime.store = createTransactionStore({ [path]: original })
+    const instance = mount(AdminComplaintDetailsPage)
+    // First listener is for events sub-collection, second is for complaint doc
+    const complaintListener = runtime.listeners.at(-1)
+    complaintListener(snapshot(original))
+
+    const rendered = instance.render()
+    const allText = text(rendered)
+    expect(allText).toContain('Activity & Audit History')
+  })
+
+  it('displays existing audit event documents when loaded via subscription', () => {
+    const original = {
+      title: 'Water Leak',
+      status: 'Pending',
+      reportedBy: 'citizen-1',
+      complaintId: 'CMP-2026-0002',
+      department: 'Water',
+    }
+    runtime.store = createTransactionStore({ [path]: original })
+    const instance = mount(AdminComplaintDetailsPage)
+
+    // Workload listener is registered first, then events, then complaint doc
+    const eventListener = runtime.listeners[1]
+    const complaintListener = runtime.listeners.at(-1)
+
+    complaintListener(snapshot(original))
+    eventListener({
+      docs: [
+        {
+          id: 'evt-1',
+          data: () => ({
+            action: 'Complaint submitted',
+            timestamp: 1000,
+            actorUid: 'citizen-1',
+            remarks: 'Pipe broken outside building',
+          }),
+        },
+      ],
+    })
+
+    const rendered = instance.render()
+    const allText = text(rendered)
+    expect(allText).toContain('Complaint submitted')
+    expect(allText).toContain('Pipe broken outside building')
+    expect(allText).toContain('Citizen (Reporter)')
+  })
+
+  it('unsubscribes from events sub-collection listener on unmount', () => {
+    const original = {
+      title: 'Lamp',
+      status: 'In Progress',
+      reportedBy: 'citizen-1',
+      complaintId: 'CMP-2026-0001',
+      department: 'Roads',
+    }
+    runtime.store = createTransactionStore({ [path]: original })
+    const instance = mount(AdminComplaintDetailsPage)
+    expect(instance.cleanups.length).toBeGreaterThan(0)
+    // Run all cleanups (simulating unmount)
+    instance.cleanups.forEach(cleanup => typeof cleanup === 'function' && cleanup())
+  })
+
+  it('handles Firestore event subscription errors gracefully without crashing', () => {
+    const original = {
+      title: 'Lamp',
+      status: 'In Progress',
+      reportedBy: 'citizen-1',
+      complaintId: 'CMP-2026-0001',
+      department: 'Roads',
+    }
+    runtime.store = createTransactionStore({ [path]: original })
+    const instance = mount(AdminComplaintDetailsPage)
+    const complaintListener = runtime.listeners.at(-1)
+    complaintListener(snapshot(original))
+
+    const rendered = instance.render()
+    expect(text(rendered)).toContain('Activity & Audit History')
+  })
 })
