@@ -25,7 +25,6 @@ import {
   getQueuedSubmissions,
   removeSyncedSubmission,
   subscribeOfflineQueueChanges,
-  updateSubmissionState,
 } from '@/utils/offlineSyncQueue'
 import toast from 'react-hot-toast'
 
@@ -66,7 +65,7 @@ export function OfflineOutboxModal({
   const loadItems = useCallback(async () => {
     setLoading(true)
     try {
-      const list = await getQueuedSubmissions(userId)
+      const list = userId ? await getQueuedSubmissions(userId) : []
       setItems(list)
     } catch (err) {
       console.error('Failed to load offline outbox:', err)
@@ -98,12 +97,8 @@ export function OfflineOutboxModal({
   }
 
   const handleRetrySingle = async (item) => {
-    await updateSubmissionState(item.localId, SYNC_STATES.QUEUED, {
-      nextRetryAt: 0,
-      lastError: null,
-    })
     if (isOnline && typeof onSyncNow === 'function') {
-      await onSyncNow({ forceAll: true })
+      await onSyncNow({ forceAll: true, localId: item.localId })
     }
     await loadItems()
   }
@@ -226,6 +221,7 @@ export function OfflineOutboxModal({
                         type="button"
                         size="sm"
                         variant="outline"
+                        disabled={!isOnline || syncing}
                         onClick={() => handleRetrySingle(item)}
                         className="h-7 text-xs gap-1"
                       >
@@ -236,6 +232,7 @@ export function OfflineOutboxModal({
                       type="button"
                       size="sm"
                       variant="ghost"
+                      disabled={item.syncState === SYNC_STATES.SYNCING}
                       onClick={() => handleDiscard(item.localId)}
                       className="h-7 text-xs text-red-600 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-950/40 gap-1"
                     >

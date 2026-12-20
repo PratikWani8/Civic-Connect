@@ -1,8 +1,6 @@
 import { AlertTriangle, RefreshCw, WifiOff, CloudUpload } from 'lucide-react'
-import { useOfflineSync } from '@/hooks/useOfflineSync'
 
-export default function SyncStatusPill() {
-  const { syncComplaints, pendingCount, isOnline, isSyncing, hasFailed } = useOfflineSync()
+export default function SyncStatusPill({ syncComplaints, pendingCount, isOnline, isSyncing, hasFailed }) {
 
   if (pendingCount === 0) return null
 
@@ -18,7 +16,7 @@ export default function SyncStatusPill() {
     <div
       role={hasFailed ? 'alert' : 'status'}
       aria-live="polite"
-      className="fixed left-1/2 top-4 z-[100] flex w-[calc(100%-2rem)] max-w-fit -translate-x-1/2 items-center gap-3 rounded-full border border-slate-200 bg-white/95 px-4 py-2.5 text-sm text-slate-800 shadow-lg shadow-slate-900/10 backdrop-blur dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-100"
+      className="mx-auto my-1 flex w-[calc(100%-2rem)] max-w-fit items-center gap-3 rounded-full border border-slate-200 bg-white/95 px-4 py-2.5 text-sm text-slate-800 shadow-lg shadow-slate-900/10 backdrop-blur dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-100"
     >
       <span className={`relative flex h-2.5 w-2.5 shrink-0 ${isSyncing ? 'animate-pulse' : ''}`}>
         <span className={`absolute inline-flex h-full w-full rounded-full opacity-60 ${isSyncing ? 'animate-ping' : ''} ${hasFailed ? 'bg-amber-500' : isOnline ? 'bg-sky-500' : 'bg-slate-400'}`} />
@@ -38,7 +36,7 @@ export default function SyncStatusPill() {
       {isOnline && (
         <button
           type="button"
-          onClick={syncComplaints}
+          onClick={() => syncComplaints({ forceAll: true })}
           disabled={isSyncing}
           className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-60 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
         >

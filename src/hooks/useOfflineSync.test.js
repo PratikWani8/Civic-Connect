@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { submitOnlineComplaint, prepareComplaint } from '@/firebase/complaintSubmission'
 import { useOfflineSync } from './useOfflineSync'
 import { createTransactionStore } from '@/firebase/testSupport/transactionStore'
 
@@ -49,24 +50,17 @@ vi.mock('@/firebase/storage', () => ({
   }),
   listComplaintAttemptEvidence: vi.fn(async () => []),
 }))
-vi.mock('@/utils/offlineQueue', () => ({
-  getPendingComplaints: async uid => structuredClone([...runtime.pending.values()].filter(item => item.userId === uid)),
-  getOfflineComplaintCount: async uid => [...runtime.pending.values()].filter(item => item.userId === uid).length,
-  removeOfflineComplaint: async id => {
+vi.mock('@/utils/offlineMigration', () => ({ migrateOfflineSubmissions: async () => [] }))
+vi.mock('@/utils/offlineSyncQueue', () => ({
+  SYNC_STATES: { QUEUED: 'queued', SYNCING: 'syncing', CONFLICT: 'conflict', FAILED: 'failed' },
+  calculateBackoffMs: vi.fn(() => 2000),
+  getPendingSubmissionsForSync: async uid => structuredClone([...runtime.pending.values()].filter(item => item.userId === uid)),
+  getQueuedSubmissions: async uid => [...runtime.pending.values()].filter(item => item.userId === uid),
+  registerBackgroundSync: vi.fn(),
+  removeSyncedSubmission: async id => {
     if (runtime.cleanupError) throw runtime.cleanupError
     runtime.pending.delete(id)
   },
-  markComplaintSyncing: async () => true,
-  markComplaintPending: async () => true,
-  updateOfflineComplaintStatus: async () => true,
-}))
-vi.mock('@/utils/offlineSyncQueue', () => ({
-  SYNC_STATES: { QUEUED: 'queued', SYNCING: 'syncing', FAILED: 'failed' },
-  calculateBackoffMs: vi.fn(() => 2000),
-  getPendingSubmissionsForSync: vi.fn(async () => []),
-  getQueuedSubmissions: vi.fn(async () => []),
-  registerBackgroundSync: vi.fn(),
-  removeSyncedSubmission: vi.fn(),
   updateSubmissionState: vi.fn(async () => true),
 }))
 vi.mock('@/utils/syncLock', () => ({
@@ -81,7 +75,7 @@ vi.mock('@/utils/syncLock', () => ({
   },
 }))
 vi.mock('firebase/firestore', () => ({
-  doc: (ref, ...parts) => parts.length ? parts.join('/') : `${ref}/${++runtime.id}`,
+  doc: (ref, ...parts) => ref === 'issues' ? { id: 'online' } : parts.length ? parts.join('/') : `${ref}/${++runtime.id}`,
   collection: (_db, name) => name,
   documentId: () => '__name__',
   orderBy: () => [],
@@ -103,6 +97,7 @@ vi.mock('firebase/firestore', () => ({
     data: () => runtime.store.read(key),
   }),
   runTransaction: (...args) => runtime.store.runTransaction(...args),
+  increment: n => n,
   Timestamp: { fromDate: date => ({ seconds: Math.floor(date.getTime() / 1000) }) },
   serverTimestamp: () => 'server-time',
 }))
@@ -112,7 +107,7 @@ const issue = `issues/${entry.localId}`
 const receipt = `users/${entry.userId}/offlineComplaintReceipts/${entry.localId}`
 const counter = 'counters/issueCounter'
 const eventCount = () => runtime.store.history.filter(({ key }) => key.startsWith(`${issue}/events/`)).length
-const notices = () => runtime.store.history.filter(({ key }) => key.startsWith('notifications/')).map(({ data }) => data)
+const notices = () => runtime.store.history.filter(({ key }) => key.startsWith?.('notifications/')).map(({ data }) => data)
 
 beforeEach(() => {
   vi.stubGlobal('navigator', { onLine: true })
@@ -434,3 +429,19 @@ it('does not crash sync loop or hide transaction error if cleanup fails', async 
   expect(runtime.pending.size).toBe(1)
 })
 
+
+it('creates equivalent online and replayed reports with one notification per submission', async () => {
+  const data = { ...entry, latitude: 28.616, longitude: 77.209, title: '  Lamp ', severity: 'High' }
+  runtime.pending.set(entry.localId, data)
+  await useOfflineSync().syncComplaints()
+  const offline = runtime.store.read(issue)
+  expect(notices()).toHaveLength(1)
+  runtime.store = createTransactionStore()
+  const onlineData = { ...data }
+  delete onlineData.localId
+  await submitOnlineComplaint(prepareComplaint(onlineData))
+  const online = runtime.store.history.find(({ key }) => key.id === 'online').data
+  expect(online).toMatchObject({ title: 'Lamp', wardId: 'WARD-01', severity: 'High' })
+  expect({ ...offline, version: online.version, appliedIdempotencyKeys: online.appliedIdempotencyKeys, slaDeadline: online.slaDeadline }).toEqual(online)
+  expect(notices()).toHaveLength(1)
+})
