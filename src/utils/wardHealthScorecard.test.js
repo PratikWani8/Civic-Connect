@@ -1,10 +1,13 @@
 import { describe, it, expect, vi } from 'vitest'
 import {
   filterComplaintsForAnalytics,
-  resolveComplaintWard,
   calculateWardHealthScorecards,
   exportWardScorecardsCsv,
 } from './wardHealthScorecard'
+
+import { downloadCsv } from './csv'
+
+vi.mock('./csv', async importOriginal => ({ ...await importOriginal(), downloadCsv: vi.fn() }))
 
 describe('filterComplaintsForAnalytics', () => {
   const nowMs = 1700000000000 // fixed reference time
@@ -151,11 +154,6 @@ describe('calculateWardHealthScorecards', () => {
 
 describe('exportWardScorecardsCsv', () => {
   it('builds CSV rows and triggers download', () => {
-    const origUrl = globalThis.URL
-    globalThis.URL = {
-      createObjectURL: vi.fn(() => 'blob:fake'),
-      revokeObjectURL: vi.fn(),
-    }
     const scorecards = [
       {
         wardId: 'WARD-01',
@@ -176,7 +174,12 @@ describe('exportWardScorecardsCsv', () => {
       },
     ]
 
-    expect(() => exportWardScorecardsCsv(scorecards)).not.toThrow()
-    globalThis.URL = origUrl
+    const filters = { category: 'Water' }
+    exportWardScorecardsCsv(scorecards, filters, new Date(), {
+      filters, evaluated: 10, status: 'Partial', period: 'All dates', policyVersion: '1.0.0',
+    })
+    expect(downloadCsv).toHaveBeenCalledWith(expect.stringContaining('.csv'),
+      expect.stringContaining('Partial | All dates | category Water | 10 records evaluated | Policy v1.0.0'))
+
   })
 })

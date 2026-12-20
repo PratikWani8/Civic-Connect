@@ -1,6 +1,8 @@
 import { parseCoordinates, findWardForCoordinates } from './geo'
 import { getNormalizedWards } from './wardBoundaries'
-import { parseTimestamp, isSlaBreached, getSlaDurationHours } from './sla'
+import { parseTimestamp, isSlaBreached } from './sla'
+import { WARD_POLICY, validateWardPolicy } from '../config/wardScoring'
+import { summarizeComplaints, resolutionHours, isResolved, roundOne, coverageText } from './municipalAnalytics'
 import { toCsv, downloadCsv, formatDateStamp } from './csv'
 
 /**
@@ -33,9 +35,9 @@ export function filterComplaintsForAnalytics(
     if (!c) return false
 
     // 1. Time window filter
-    if (cutoffMs > 0) {
+    if (timeWindowDays) {
       const createdMs = parseTimestamp(c.createdAt) || 0
-      if (createdMs > 0 && createdMs < cutoffMs) {
+      if (!createdMs || createdMs < cutoffMs || createdMs > nowMs) {
         return false
       }
     }
@@ -49,25 +51,20 @@ export function filterComplaintsForAnalytics(
 
     // 3. Resolution speed filter
     if (resolutionSpeed && resolutionSpeed !== 'all') {
-      const status = (c.status || '').toLowerCase()
-      const isResolved = status === 'resolved'
-      const createdMs = parseTimestamp(c.createdAt) || 0
-      const resolvedMs = parseTimestamp(c.resolvedAt) || nowMs
-      const durationHours =
-        createdMs > 0 && resolvedMs >= createdMs
-          ? (resolvedMs - createdMs) / (1000 * 60 * 60)
-          : 0
+      const resolved = isResolved(c)
+      const durationHours = resolutionHours(c)
+      if (resolved && durationHours == null) return false
 
       if (resolutionSpeed === 'fast') {
         // Fast: resolved within <= 24 hours
-        if (!isResolved || durationHours > 24) return false
+        if (!resolved || durationHours > 24) return false
       } else if (resolutionSpeed === 'standard') {
         // Standard: resolved within 24 to 72 hours
-        if (!isResolved || durationHours <= 24 || durationHours > 72) return false
+        if (!resolved || durationHours <= 24 || durationHours > 72) return false
       } else if (resolutionSpeed === 'slow') {
         // Slow: resolved in > 72 hours OR currently open and breached SLA
         const breached = isSlaBreached(c, nowMs)
-        if (isResolved) {
+        if (resolved) {
           if (durationHours <= 72) return false
         } else {
           if (!breached) return false
@@ -86,9 +83,9 @@ export function resolveComplaintWard(complaint, wards = getNormalizedWards()) {
   if (!complaint) return null
 
   // Direct wardId property
-  if (complaint.wardId) {
+  if (complaint.wardId || complaint.ward) {
     const direct = wards.find(
-      (w) => w.wardId.toUpperCase() === String(complaint.wardId).toUpperCase()
+      (w) => w.wardId.toUpperCase() === String(complaint.wardId || complaint.ward).toUpperCase()
     )
     if (direct) return direct
   }
@@ -114,7 +111,7 @@ export function resolveComplaintWard(complaint, wards = getNormalizedWards()) {
     }
   }
 
-  return wards[0] || null
+  return null
 }
 
 /**
@@ -124,14 +121,17 @@ export function resolveComplaintWard(complaint, wards = getNormalizedWards()) {
  * @param {Array<Object>} [wards]
  * @param {Object} [filters]
  * @param {number} [nowMs=Date.now()]
+ * @param {Object} [policy] Validated scoring parameters
  * @returns {Object} { wardScorecards, citywideSummary, filteredComplaints }
  */
 export function calculateWardHealthScorecards(
   complaints = [],
   wards = getNormalizedWards(),
   filters = {},
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  policy = WARD_POLICY
 ) {
+  validateWardPolicy(policy)
   const filtered = filterComplaintsForAnalytics(complaints, filters, nowMs)
 
   // Group complaints by ward
@@ -145,211 +145,74 @@ export function calculateWardHealthScorecards(
 
   for (const complaint of filtered) {
     const resolvedWard = resolveComplaintWard(complaint, wards)
-    const wardId = resolvedWard?.wardId || wards[0]?.wardId
+    const wardId = resolvedWard?.wardId
     if (wardId && wardMap.has(wardId)) {
       wardMap.get(wardId).complaints.push(complaint)
     }
   }
 
-  let citywideResolvedCount = 0
-  let citywideTotalResolutionHours = 0
-  let citywideCompliantCount = 0
-  let citywideTotalRatingsSum = 0
-  let citywideTotalRatedCount = 0
-
   const wardScorecards = []
+  const gradeFor = score => policy.grades.find(g => score >= g.min)
+  for (const { ward, complaints: items } of wardMap.values()) {
+    const metrics = summarizeComplaints(items, nowMs)
+    const { total, resolved, avgRating, averageResolutionTimeHours, resolutionRate, slaComplianceRate } = metrics
+    const openIssues = total - resolved
+    const satisfaction = (avgRating ?? policy.fallbackStars) * 20
+    const { weights } = policy
+    let score = weights.sla * slaComplianceRate + weights.satisfaction * satisfaction +
+      weights.resolution * resolutionRate
+    if (averageResolutionTimeHours > policy.resolutionHours) score -= policy.resolutionPenalty
+    if (openIssues > policy.backlogLimit) score -= policy.backlogPenalty
 
-  for (const [wardId, { ward, complaints: wardComplaints }] of wardMap.entries()) {
-    const totalIssues = wardComplaints.length
-    let resolvedIssues = 0
-    let totalResolutionHours = 0
-    let compliantIssues = 0
-    let totalRatings = 0
-    let ratingsCount = 0
-
-    const categoryCounts = {}
-
-    for (const c of wardComplaints) {
-      const status = (c.status || '').toLowerCase()
-      const isResolved = status === 'resolved'
-      const createdMs = parseTimestamp(c.createdAt) || 0
-      const resolvedMs = parseTimestamp(c.resolvedAt) || nowMs
-
-      if (isResolved) {
-        resolvedIssues++
-        if (createdMs > 0 && resolvedMs >= createdMs) {
-          const durationHours = (resolvedMs - createdMs) / (1000 * 60 * 60)
-          totalResolutionHours += durationHours
-          citywideTotalResolutionHours += durationHours
-          citywideResolvedCount++
-        }
-      }
-
-      // SLA compliance check
-      const breached = isSlaBreached(c, nowMs)
-      if (!breached) {
-        compliantIssues++
-        citywideCompliantCount++
-      }
-
-      // Citizen satisfaction check
-      const rating = Number(c.feedback?.rating || c.rating)
-      if (rating >= 1 && rating <= 5) {
-        totalRatings += rating
-        ratingsCount++
-        citywideTotalRatingsSum += rating
-        citywideTotalRatedCount++
-      }
-
-      // Category breakdown
-      const cat = c.category || 'Other'
-      categoryCounts[cat] = (categoryCounts[cat] || 0) + 1
+    const healthScore = slaComplianceRate == null ? null :
+      Math.max(policy.minimumScore, Math.min(100, Math.round(score)))
+    const grade = healthScore == null ? {
+      healthGrade: 'N/A', healthColor: '#64748b', budgetPriority: 'Insufficient data',
+      budgetRecommendation: 'No allocation recommendation available.',
+    } : gradeFor(healthScore)
+    const counts = new Map()
+    for (const item of items) {
+      const category = item.category || 'Other'
+      counts.set(category, (counts.get(category) || 0) + 1)
     }
-
-    const openIssues = totalIssues - resolvedIssues
-
-    // 1. Average Resolution Time (ART) in hours
-    const averageResolutionTimeHours =
-      resolvedIssues > 0
-        ? Math.round((totalResolutionHours / resolvedIssues) * 10) / 10
-        : 0
-
-    // 2. SLA Compliance Rate (%)
-    const slaComplianceRate =
-      totalIssues > 0
-        ? Math.round((compliantIssues / totalIssues) * 1000) / 10
-        : 100
-
-    // 3. Citizen Satisfaction Index (CSI 1-5 scale and %)
-    const citizenSatisfactionStars =
-      ratingsCount > 0
-        ? Math.round((totalRatings / ratingsCount) * 10) / 10
-        : 4.0
-    const citizenSatisfactionIndex = Math.round((citizenSatisfactionStars / 5) * 1000) / 10
-
-    // 4. Resolution Rate (%)
-    const resolutionRate =
-      totalIssues > 0 ? (resolvedIssues / totalIssues) * 100 : 100
-
-    // 5. Composite Infrastructure Health Score (0 - 100)
-    // Formula: 40% SLA Compliance + 30% Citizen Satisfaction + 30% Resolution Performance
-    let rawHealthScore =
-      0.4 * slaComplianceRate +
-      0.3 * citizenSatisfactionIndex +
-      0.3 * resolutionRate
-
-    // Apply penalty for high open backlogs or excessive ART (>72h)
-    if (averageResolutionTimeHours > 72) {
-      rawHealthScore -= 5
-    }
-    if (openIssues > 15) {
-      rawHealthScore -= 5
-    }
-
-    const healthScore = Math.max(10, Math.min(100, Math.round(rawHealthScore)))
-
-    // 6. Health Grade
-    let healthGrade = 'B'
-    let healthColor = '#3b82f6'
-    let budgetPriority = 'Moderate - Preventive Maintenance'
-    let budgetRecommendation = 'Standard maintenance & operational allocation'
-
-    if (healthScore >= 85) {
-      healthGrade = 'A'
-      healthColor = '#10b981' // Green
-      budgetPriority = 'Baseline - Efficiency Optimization'
-      budgetRecommendation = 'Sustain top-tier performance; allocate surplus to civic smart sensors.'
-    } else if (healthScore >= 70) {
-      healthGrade = 'B'
-      healthColor = '#3b82f6' // Blue
-      budgetPriority = 'Moderate - Preventive Maintenance'
-      budgetRecommendation = 'Maintain infrastructure cadence and address localized repair spikes.'
-    } else if (healthScore >= 55) {
-      healthGrade = 'C'
-      healthColor = '#f59e0b' // Amber
-      budgetPriority = 'High - Infrastructure & SLA Modernization'
-      budgetRecommendation = 'Targeted 25% budget boost for backlog reduction and crew re-allocation.'
-    } else {
-      healthGrade = 'D'
-      healthColor = '#ef4444' // Red
-      budgetPriority = 'Urgent - Critical Capital Infusion'
-      budgetRecommendation = 'Emergency municipal budget allocation required for urgent infrastructure remediation.'
-    }
-
-    // Top backlog category
-    const topCategory =
-      Object.entries(categoryCounts).sort((a, b) => b[1] - a[1])[0]?.[0] || 'Roads & Sanitation'
-
     wardScorecards.push({
-      wardId: ward.wardId,
-      wardName: ward.wardName,
-      zoneName: ward.zoneName,
-      councilorOffice: ward.councilorOffice,
-      helpline: ward.helpline,
-      positions: ward.positions,
-      center: ward.center,
-      totalIssues,
-      resolvedIssues,
-      openIssues,
-      averageResolutionTimeHours,
-      slaComplianceRate,
-      citizenSatisfactionStars,
-      citizenSatisfactionIndex,
-      resolutionRate: Math.round(resolutionRate * 10) / 10,
-      healthScore,
-      healthGrade,
-      healthColor,
-      budgetPriority,
-      budgetRecommendation,
-      topCategory,
+      ...ward, ...grade, healthScore, policyVersion: policy.version,
+      totalIssues: total, resolvedIssues: resolved, openIssues,
+      averageResolutionTimeHours, slaComplianceRate,
+      citizenSatisfactionStars: avgRating,
+      citizenSatisfactionIndex: avgRating == null ? null : roundOne(avgRating * 20),
+      fallbackStars: avgRating == null && healthScore != null ? policy.fallbackStars : null,
+      ratedCount: metrics.ratedCount, durationCount: metrics.durationCount, slaCount: metrics.slaCount,
+      resolutionRate: resolutionRate == null ? null : roundOne(resolutionRate),
+      topCategory: [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'N/A',
     })
   }
 
-  // Sort scorecards: lowest health score first (to highlight distressed wards for budget planning)
-  wardScorecards.sort((a, b) => a.healthScore - b.healthScore)
-
-  // Executive Citywide Summary
-  const citywideTotalIssues = filtered.length
-  const citywideResolved = filtered.filter((c) => (c.status || '').toLowerCase() === 'resolved').length
-  const citywideArtHours =
-    citywideResolvedCount > 0
-      ? Math.round((citywideTotalResolutionHours / citywideResolvedCount) * 10) / 10
-      : 0
-  const citywideSlaRate =
-    citywideTotalIssues > 0
-      ? Math.round((citywideCompliantCount / citywideTotalIssues) * 1000) / 10
-      : 100
-  const citywideCsiStars =
-    citywideTotalRatedCount > 0
-      ? Math.round((citywideTotalRatingsSum / citywideTotalRatedCount) * 10) / 10
-      : 4.1
-  const citywideHealthScore =
-    wardScorecards.length > 0
-      ? Math.round(
-          wardScorecards.reduce((sum, w) => sum + w.healthScore, 0) / wardScorecards.length
-        )
-      : 80
-
-  const topPerformingWard = [...wardScorecards].sort((a, b) => b.healthScore - a.healthScore)[0]
-  const mostDistressedWard = wardScorecards[0]
-
+  wardScorecards.sort((a, b) => (a.healthScore ?? Infinity) - (b.healthScore ?? Infinity))
+  const scored = wardScorecards.filter(w => w.healthScore != null)
+  const city = summarizeComplaints(filtered, nowMs)
+  const citywideHealthScore = scored.length
+    ? Math.round(scored.reduce((sum, w) => sum + w.healthScore, 0) / scored.length) : null
   const citywideSummary = {
-    totalComplaints: citywideTotalIssues,
-    resolvedComplaints: citywideResolved,
-    openComplaints: citywideTotalIssues - citywideResolved,
-    averageResolutionTimeHours: citywideArtHours,
-    slaComplianceRate: citywideSlaRate,
-    citizenSatisfactionStars: citywideCsiStars,
+    policyVersion: policy.version,
+    totalComplaints: city.total,
+    durationCount: city.durationCount,
+    ratedCount: city.ratedCount,
+    slaCount: city.slaCount,
+    resolvedComplaints: city.resolved,
+    openComplaints: city.total - city.resolved,
+    unassignedCount: city.total - wardScorecards.reduce((sum, w) => sum + w.totalIssues, 0),
+    scoredWardCount: scored.length,
+    averageResolutionTimeHours: city.averageResolutionTimeHours,
+    slaComplianceRate: city.slaComplianceRate,
+    citizenSatisfactionStars: city.avgRating,
     citywideHealthScore,
-    topPerformingWard,
-    mostDistressedWard,
+    healthGrade: citywideHealthScore == null ? 'N/A' : gradeFor(citywideHealthScore).healthGrade,
+    topPerformingWard: scored.at(-1),
+    mostDistressedWard: scored[0],
   }
 
-  return {
-    wardScorecards,
-    citywideSummary,
-    filteredComplaints: filtered,
-  }
+  return { wardScorecards, citywideSummary, filteredComplaints: filtered, policyVersion: policy.version }
 }
 
 /**
@@ -358,8 +221,9 @@ export function calculateWardHealthScorecards(
  * @param {Array<Object>} wardScorecards
  * @param {Object} [filters]
  * @param {Date} [now=new Date()]
+ * @param {Object} [coverage] Source snapshot and active filters
  */
-export function exportWardScorecardsCsv(wardScorecards, filters = {}, now = new Date()) {
+export function exportWardScorecardsCsv(wardScorecards, filters = {}, now = new Date(), coverage) {
   const headers = [
     'Ward ID',
     'Ward Name',
@@ -375,9 +239,10 @@ export function exportWardScorecardsCsv(wardScorecards, filters = {}, now = new 
     'Budget Allocation Priority',
     'Primary Infrastructure Backlog',
     'Councilor Office',
-    'Helpline',
+    'Helpline', 'Policy Version', 'Fallback Stars Used', 'Rated', 'Timed Resolutions', 'SLA Sample', 'Coverage',
   ]
 
+  const scope = coverage ? coverageText(coverage) : JSON.stringify(filters)
   const rows = wardScorecards.map((w) => [
     w.wardId,
     w.wardName,
@@ -386,14 +251,15 @@ export function exportWardScorecardsCsv(wardScorecards, filters = {}, now = new 
     w.resolvedIssues,
     w.openIssues,
     w.averageResolutionTimeHours,
-    `${w.slaComplianceRate}%`,
+    w.slaComplianceRate == null ? 'N/A' : `${w.slaComplianceRate}%`,
     w.citizenSatisfactionStars,
     w.healthScore,
     w.healthGrade,
     w.budgetPriority,
     w.topCategory,
     w.councilorOffice,
-    w.helpline,
+    w.helpline, w.policyVersion, w.fallbackStars, w.ratedCount, w.durationCount, w.slaCount,
+    scope,
   ])
 
   const csvContent = toCsv(headers, rows)
