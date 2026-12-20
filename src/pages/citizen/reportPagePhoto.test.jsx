@@ -1,4 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { webcrypto } from 'node:crypto'
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest'
 import { validateComplaintPhoto, sanitizeFilename } from '@/firebase/storage'
 
 vi.mock('@/firebase/config', () => ({
@@ -11,7 +12,9 @@ vi.mock('@/firebase/config', () => ({
     appId: '1:12345:web:mock',
   },
 }))
+vi.mock('@/firebase/appCheck', () => ({ createAppCheck: () => null }))
 vi.mock('firebase/app', () => ({
+  getApps: () => [],
   initializeApp: vi.fn(() => ({ name: '[DEFAULT]' })),
 }))
 vi.mock('firebase/auth', () => ({
@@ -27,12 +30,23 @@ vi.mock('firebase/storage', () => ({
   connectStorageEmulator: vi.fn(),
   ref: vi.fn((_storage, path) => ({ _path: path })),
   uploadBytes: vi.fn(() => Promise.resolve({})),
+  uploadBytesResumable: (ref, file) => {
+    ref.file = file
+    return { on: (_event, _progress, _error, complete) => complete() }
+  },
+  getBytes: ref => new Promise(resolve => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(reader.result)
+    reader.readAsArrayBuffer(ref.file)
+  }),
   getDownloadURL: vi.fn(() => Promise.resolve('https://storage.googleapis.com/test-bucket/photo.jpg')),
 }))
 
 describe('Issue #27 Photo Evidence Attachment Specifications', () => {
+  afterEach(() => vi.unstubAllGlobals())
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.stubGlobal('crypto', webcrypto)
   })
 
   describe('Validation specifications (max 5MB, format image/jpeg or image/png)', () => {
