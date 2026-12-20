@@ -14,7 +14,7 @@ const backend = vi.hoisted(() => ({ store: null }))
 
 vi.mock('./services', () => ({ db: {} }))
 vi.mock('firebase/firestore', () => ({
-  doc: (_db, ...parts) => parts.join('/'),
+  doc: (...parts) => parts.length === 1 ? parts[0] : parts.slice(1).join('/'),
   collection: (_db, name) => name,
   query: (...args) => args,
   where: (...args) => args,
@@ -90,8 +90,8 @@ it('is strictly idempotent across repeated and concurrent runs', async () => {
   expect(issue.escalationTier).toBe('L1')
   expect(issue.escalationKeys).toEqual([key])
 
-  const eventWrites = backend.store.history.filter((w) => w.key === `complaintEvents/${key}`)
-  const notifWrites = backend.store.history.filter((w) => w.key === `notifications/${key}`)
+  const eventWrites = backend.store.history.filter((w) => w.key === 'issues/iss-1/events')
+  const notifWrites = backend.store.history.filter((w) => w.key === 'notifications')
   expect(eventWrites).toHaveLength(1)
   expect(notifWrites).toHaveLength(1)
 })

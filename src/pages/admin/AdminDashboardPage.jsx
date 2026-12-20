@@ -36,6 +36,7 @@ import {
   CategoryAvatar,
 } from '@/components/common/DepartmentCrest'
 import { PageHeader } from '@/components/common/PageHeader'
+import { SlaEscalationBanner } from '@/components/admin/SlaEscalationBanner'
 import {
   Card,
   CardContent,
@@ -368,6 +369,14 @@ export function AdminDashboardPage() {
           )}
         </div>
       )}
+      <SlaEscalationBanner
+        complaints={complaints}
+        onShowUrgentTickets={() => {
+          setSlaFilter('breached')
+          setActiveTab('overview')
+        }}
+      />
+
       <div className="flex overflow-x-auto border-b border-gray-200 dark:border-gray-700 mb-6 gap-2">
         <button
           onClick={() => setActiveTab('overview')}

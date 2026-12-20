@@ -27,6 +27,7 @@ vi.mock('firebase/firestore', () => ({
       },
     })),
   serverTimestamp: () => 'server-time',
+  increment: (n) => n,
 }))
 
 beforeEach(() => {

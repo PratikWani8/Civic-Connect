@@ -351,10 +351,12 @@ export function AdminComplaintDetailsPage() {
     )
 
     const unsubscribe = onSnapshot(workloadQuery, (snapshot) => {
-      const openComplaints = snapshot.docs.map((item) => ({
-        id: item.id,
-        ...item.data(),
-      }))
+      const openComplaints = Array.isArray(snapshot?.docs)
+        ? snapshot.docs.map((item) => ({
+            id: item.id,
+            ...item.data(),
+          }))
+        : []
       setDepartmentWorkload(getDepartmentWorkload(openComplaints))
     }, (error) => {
       console.error('Department workload subscription failed:', error)

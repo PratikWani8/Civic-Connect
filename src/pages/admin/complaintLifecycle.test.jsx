@@ -42,6 +42,10 @@ vi.mock('@/components/admin/ComplaintAuditTimeline', () => ({
 vi.mock('react-router-dom', () => ({ useParams: () => ({ id: 'legacy' }), useNavigate: () => vi.fn() }))
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { uid: 'citizen-1' } }) }))
 vi.mock('@/firebase/services', () => ({ db: {}, auth: runtime.auth }))
+vi.mock('@/firebase/adminAudit', () => ({
+  logAdminAudit: vi.fn().mockResolvedValue(undefined),
+  subscribeToAdminAudit: () => vi.fn(),
+}))
 vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: vi.fn() } }))
 vi.mock('firebase/firestore', () => ({
   doc: (ref, ...parts) => parts.length ? parts.join('/') : ref + '/' + ++runtime.notificationId,
@@ -65,7 +69,10 @@ vi.mock('firebase/firestore', () => ({
   updateDoc: async (key, data) => runtime.store.write(key, { ...runtime.store.read(key), ...data }),
   onSnapshot: (_ref, callback) => {
     if (_ref === 'issues') callback({ docs: [] })
-    else runtime.listeners.push(callback)
+    else {
+      runtime.listeners.push(callback)
+      if (_ref === 'issues/legacy/events') runtime.eventListener = callback
+    }
     return vi.fn()
   },
   getDoc: async () => ({ exists: () => false }),
@@ -154,10 +161,11 @@ function setup(action) {
     runtime.listeners.at(-1)(snapshot(original))
 
     if (action.open) {
-      const tree = instance.render()
-      const trigger = action.label === 'rejection'
-        ? buttons(tree, action.open)[0]
-        : nodes(tree).find(node => node.props?.['data-testid'] === action.open)
+      const trigger = nodes(instance.render()).find(
+        node =>
+          node.props?.['data-testid'] === action.open ||
+          (node.props?.onClick && text(node).trim() === action.open)
+      )
       if (!trigger?.props?.onClick) {
         throw new Error(`Could not find dialog trigger: ${action.open}`)
       }
@@ -221,6 +229,20 @@ it('keeps the department, event and notice unchanged on a rejected assignment an
     action: 'Department assigned', actorUid: 'citizen-1', previousStatus: 'Pending', newStatus: 'Pending',
     remarks: 'Department assigned: Electricity', timestamp: 'server-time',
   })])
+  expect(runtime.store.read(path)).toMatchObject({
+    ...ui.original,
+    department: 'Electricity',
+    updatedAt: 'server-time',
+    auditEventCount: 1,
+  })
+  expect(runtime.store.read(path).auditChainHeadHash).toMatch(/^[0-9a-f]{64}$/)
+  expect(events()[0]).toMatchObject({
+    action: 'Department assigned', actorUid: 'citizen-1', previousStatus: 'Pending', newStatus: 'Pending',
+    remarks: 'Department assigned: Electricity', timestamp: 'server-time',
+    sequence: 1,
+    prevHash: '0'.repeat(64),
+  })
+  expect(events()[0].eventHash).toMatch(/^[0-9a-f]{64}$/)
   expect(notices()).toEqual([{
     recipientUid: 'citizen-1', recipientRole: 'citizen', senderUid: 'citizen-1', issueId: ui.original.complaintId,
     type: 'department_assigned', title: 'Department Assigned', message: 'Your complaint has been assigned to the Electricity department.',
@@ -334,6 +356,7 @@ for (const action of actions) {
       title: action.title, type: 'status_update', issueId: ui.original.complaintId,
       recipientUid: action.label === 'reopening' ? null : 'citizen-1',
       recipientRole: action.label === 'reopening' ? 'admin' : 'citizen',
+      senderUid: 'citizen-1',
       read: false,
       createdAt: 'server-time',
       message: expect.stringContaining(
@@ -468,8 +491,7 @@ describe('Issue #220: Admin Complaint Details Audit Timeline Integration', () =>
     runtime.store = createTransactionStore({ [path]: original })
     const instance = mount(AdminComplaintDetailsPage)
 
-    // Event listener is registered first
-    const eventListener = runtime.listeners[0]
+    const eventListener = runtime.eventListener
     const complaintListener = runtime.listeners.at(-1)
 
     complaintListener(snapshot(original))

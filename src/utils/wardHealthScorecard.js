@@ -143,11 +143,16 @@ export function calculateWardHealthScorecards(
     })
   }
 
+  const unassignedComplaints = []
+
   for (const complaint of filtered) {
     const resolvedWard = resolveComplaintWard(complaint, wards)
     const wardId = resolvedWard?.wardId
+
     if (wardId && wardMap.has(wardId)) {
       wardMap.get(wardId).complaints.push(complaint)
+    } else {
+      unassignedComplaints.push(complaint)
     }
   }
 
@@ -201,7 +206,7 @@ export function calculateWardHealthScorecards(
     slaCount: city.slaCount,
     resolvedComplaints: city.resolved,
     openComplaints: city.total - city.resolved,
-    unassignedCount: city.total - wardScorecards.reduce((sum, w) => sum + w.totalIssues, 0),
+    unassignedCount: unassignedComplaints.length,
     scoredWardCount: scored.length,
     averageResolutionTimeHours: city.averageResolutionTimeHours,
     slaComplianceRate: city.slaComplianceRate,
@@ -212,7 +217,7 @@ export function calculateWardHealthScorecards(
     mostDistressedWard: scored[0],
   }
 
-  return { wardScorecards, citywideSummary, filteredComplaints: filtered, policyVersion: policy.version }
+  return { wardScorecards, citywideSummary, filteredComplaints: filtered, unassignedComplaints, policyVersion: policy.version }
 }
 
 /**

@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  QUEUE_CHANGE_EVENT,
   SYNC_STATES,
   calculateBackoffMs,
   enqueueOfflineSubmission,
@@ -104,6 +103,17 @@ describe('offlineSyncQueue integration & retry logic (Issue #352)', () => {
     expect(await getQueuedSubmissions()).toMatchObject([{ ...structuredClone(item), syncState: 'conflict', retryCount: 3 }])
     expect(legacy.removePending).toHaveBeenCalledWith('old')
     expect(legacy.removeDraft).not.toHaveBeenCalledWith('other')
+  })
+
+  it('leaves unfinished drafts editable without queuing or deleting them', async () => {
+    legacy.drafts.mockResolvedValue([
+      { localId: 'draft1', userId: 'a', recordType: 'draft' },
+      { localId: 'draft2', userId: 'a', isDraft: true },
+    ])
+    legacy.pending.mockResolvedValue([])
+    expect(await migrateOfflineSubmissions('a')).toEqual([])
+    expect(await getQueuedSubmissions('a')).toEqual([])
+    expect(legacy.removeDraft).not.toHaveBeenCalled()
   })
 
   it('rejects collisions across accounts and concurrent claims on an active upload', async () => {

@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
+import { useNavigate } from 'react-router-dom'
 import {
   WifiOff,
   RefreshCw,
@@ -27,6 +28,7 @@ import {
   subscribeOfflineQueueChanges,
 } from '@/utils/offlineSyncQueue'
 import toast from 'react-hot-toast'
+import { getSavedComplaintDrafts, removeOfflineDraftWithIdb } from '@/utils/idbOfflineDrafts'
 
 const stateBadgeConfig = {
   [SYNC_STATES.QUEUED]: {
@@ -59,14 +61,25 @@ export function OfflineOutboxModal({
   isOnline = true,
 }) {
   const [items, setItems] = useState([])
+  const [drafts, setDrafts] = useState([])
+  const navigate = useNavigate()
   const [loading, setLoading] = useState(false)
   const [syncing, setSyncing] = useState(false)
 
   const loadItems = useCallback(async () => {
     setLoading(true)
     try {
-      const list = userId ? await getQueuedSubmissions(userId) : []
+      if (!userId) {
+        setItems([])
+        setDrafts([])
+        return
+      }
+      const [list, savedDrafts] = await Promise.all([
+        getQueuedSubmissions(userId),
+        getSavedComplaintDrafts(userId),
+      ])
       setItems(list)
+      setDrafts(savedDrafts)
     } catch (err) {
       console.error('Failed to load offline outbox:', err)
     } finally {
@@ -103,6 +116,17 @@ export function OfflineOutboxModal({
     await loadItems()
   }
 
+  const handleEditDraft = (localId) => {
+    onOpenChange(false)
+    navigate(`/report?draft=${encodeURIComponent(localId)}`)
+  }
+
+  const handleDeleteDraft = async (localId) => {
+    await removeOfflineDraftWithIdb(localId)
+    toast.success('Saved complaint draft deleted.')
+    await loadItems()
+  }
+
   const handleDiscard = async (localId) => {
     await removeSyncedSubmission(localId)
     toast.success('Offline draft removed from outbox.')
@@ -115,7 +139,7 @@ export function OfflineOutboxModal({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <FileText className="h-5 w-5 text-blue-600" />
-            Offline Submission Outbox ({items.length})
+            Offline Submission Outbox ({items.length + drafts.length})
           </DialogTitle>
           <DialogDescription>
             Pending reports are stored securely in IndexedDB and synced in FIFO order when connectivity returns.
@@ -242,6 +266,61 @@ export function OfflineOutboxModal({
                 </div>
               )
             })
+          )}
+
+          {drafts.length > 0 && (
+            <section className="space-y-3 pt-3 border-t border-gray-200 dark:border-gray-800">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-semibold">Saved Drafts</h3>
+                <Badge variant="secondary">{drafts.length}</Badge>
+              </div>
+              <p className="text-xs text-gray-500 dark:text-gray-400">
+                Incomplete complaints saved on this device. They will not be submitted until you finish them.
+              </p>
+              {drafts.map((draft) => (
+                <div
+                  key={draft.localId}
+                  data-testid={`saved-draft-${draft.localId}`}
+                  className="rounded-lg border border-gray-200 dark:border-gray-800 p-3 space-y-2"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <h4 className="text-sm font-semibold truncate">
+                        {draft.title || 'Untitled complaint'}
+                      </h4>
+                      <p className="text-xs text-gray-500 dark:text-gray-400">
+                        {draft.category || 'Category not selected'}
+                      </p>
+                      {draft.updatedAt && (
+                        <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-1">
+                          Updated {new Date(draft.updatedAt).toLocaleString()}
+                        </p>
+                      )}
+                    </div>
+                    <Badge variant="outline">Draft</Badge>
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => handleEditDraft(draft.localId)}
+                    >
+                      Edit
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => handleDeleteDraft(draft.localId)}
+                      className="text-red-600 hover:text-red-700"
+                    >
+                      <Trash2 className="h-3 w-3 mr-1" /> Delete
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </section>
           )}
         </div>
       </DialogContent>

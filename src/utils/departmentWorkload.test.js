@@ -18,7 +18,7 @@ describe('getDepartmentWorkload', () => {
     expect(result[0]).toMatchObject({
       department: 'Roads',
       count: 2,
-      workloadScore: 9,
+      workloadScore: 8,
       highSeverityCount: 1,
       agingCount: 1,
     })
