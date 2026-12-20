@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+﻿import { useState, useEffect, useCallback, useRef } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { MapPin, Crosshair, Send, AlertTriangle, ExternalLink, ThumbsUp, Check, Loader2, Clock, Camera, Trash2 } from 'lucide-react'
@@ -27,6 +27,7 @@ import { Badge } from '@/components/ui/badge'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { findNearbyComplaints, parseCoordinates } from '@/utils/geo'
 import toast from 'react-hot-toast'
+import { recommendDepartment } from '@/utils/departmentRouting'
 
 const categories = [
   'Potholes & Road Damage',
@@ -392,7 +393,7 @@ export function ReportPage() {
         latitude: latitude ? parseFloat(latitude) : null,
         longitude: longitude ? parseFloat(longitude) : null,
         status: 'Pending',
-        department: '',
+        department: recommendDepartment(category, description),
         reportedBy: user.uid,
         imageUrl: imageUrl || null,
         photos: photos || [],
@@ -742,7 +743,7 @@ export function ReportPage() {
                           onClick={() => setHasAcknowledgedDuplicate(true)}
                         >
                           {hasAcknowledgedDuplicate
-                            ? '✓ Confirmed (Proceed below)'
+                            ? 'âœ“ Confirmed (Proceed below)'
                             : 'Proceed with New Complaint anyway'}
                         </Button>
                       </div>
@@ -812,3 +813,4 @@ export function ReportPage() {
     </div>
   )
 }
+
