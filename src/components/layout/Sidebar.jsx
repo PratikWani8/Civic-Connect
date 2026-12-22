@@ -15,6 +15,7 @@ import {
   Megaphone,
   Layers,
   Accessibility,
+  Scale,
 } from 'lucide-react'
 import { cn } from '@/utils/cn'
 import { useAuth } from '@/hooks/useAuth'
@@ -35,6 +36,7 @@ const adminLinks = [
   { to: '/admin/reports', label: 'manageReports', icon: Flag },
   { to: '/admin/utilities', label: 'Utility Intelligence', icon: Layers },
   { to: '/admin/accessibility', label: 'Accessibility', icon: Accessibility },
+  { to: '/admin/equity', label: 'Service Equity', icon: Scale },
   { to: '/admin/broadcasts', label: 'emergencyBroadcasts', icon: Megaphone },
   { to: '/admin/notifications', label: 'notifications', icon: Bell },
   { to: '/admin/settings', label: 'settings', icon: Settings },
