@@ -172,6 +172,7 @@ export function CitizenOnboarding({
               variant="ghost"
               size="sm"
               onClick={handleSkip}
+              aria-label="Skip onboarding"
               className="h-8 text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
             >
               {t('skip')}
@@ -249,6 +250,7 @@ export function CitizenOnboarding({
                 variant="outline"
                 size="sm"
                 onClick={handlePrevious}
+                aria-label="Go to previous onboarding step"
                 className="gap-1 h-9 text-xs"
               >
                 <ChevronLeft className="h-4 w-4" />
@@ -269,6 +271,7 @@ export function CitizenOnboarding({
               <Button
                 size="sm"
                 onClick={handleNext}
+                aria-label="Go to next onboarding step"
                 className="gap-1 h-9 text-xs"
               >
                 {t('next')}
