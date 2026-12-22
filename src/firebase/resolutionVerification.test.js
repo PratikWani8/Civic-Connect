@@ -39,6 +39,7 @@ vi.mock('firebase/firestore', () => ({
   runTransaction: (db, callback) => mocks.runTransaction(db, callback),
   serverTimestamp: mocks.serverTimestamp,
   Timestamp: mocks.Timestamp,
+  increment: vi.fn((n) => ({ _increment: n })),
 }))
 
 vi.mock('./notifications', () => ({
@@ -47,6 +48,14 @@ vi.mock('./notifications', () => ({
 
 vi.mock('./complaintEvents', () => ({
   buildComplaintEvent: (data) => ({ ...data, eventTimestamp: 'mock-timestamp' }),
+  stageChainedComplaintEvent: async (transaction, _db, issueId, complaintData, eventFields) => {
+    const sequence = (complaintData?.auditEventCount || 0) + 1
+    const prevHash = complaintData?.auditChainHeadHash || '0'.repeat(64)
+    const eventHash = 'a'.repeat(64)
+    const eventData = { ...eventFields, sequence, prevHash, eventHash, eventTimestamp: 'mock-timestamp' }
+    transaction.set(`issues/${issueId}/events/evt-${sequence}`, eventData)
+    return { eventData, auditEventCount: sequence, auditChainHeadHash: eventHash }
+  },
 }))
 
 describe('Two-Stage Resolution Verification & Dispute Lifecycle (#253)', () => {

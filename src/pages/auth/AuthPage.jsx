@@ -77,16 +77,7 @@ export function AuthPage() {
         setMode('signin')
         setPassword('')
       } catch (err) {
-        const msg =
-          err.code === 'auth/invalid-email'
-            ? t('authInvalidEmail')
-            : err.code === 'auth/too-many-requests'
-              ? t('authTooManyAttempts')
-              : err.code === 'auth/network-request-failed'
-                ? t('authNetworkError')
-                : t('authResetEmailError')
-
-        toast.error(msg)
+        toast.error(getAuthErrorMessage(err, t, t('authResetEmailError')))
       } finally {
         setSubmitting(false)
       }
@@ -111,6 +102,9 @@ export function AuthPage() {
       }
     }
 
+    const trimmedEmail = email.trim()
+    const trimmedName = name.trim()
+
     setSubmitting(true)
 
     try {
@@ -132,34 +126,36 @@ export function AuthPage() {
           return
         }
 
-        navigate(role === 'admin' ? '/admin/dashboard' : '/dashboard')
+        if (role === 'officer' && user.role !== 'officer') {
+          toast.error('This account does not have field officer access')
+          setSubmitting(false)
+          return
+        }
+
+        const targetRoute =
+          user.role === 'admin'
+            ? '/admin/dashboard'
+            : user.role === 'officer'
+              ? '/officer'
+              : '/dashboard'
+        navigate(targetRoute)
       } else {
         await register({ name, email: trimmedEmail, password, role })
         navigate(role === 'admin' ? '/admin/dashboard' : '/dashboard')
       }
     } catch (err) {
-      if (err.code === 'auth/session-changed') return
+      if (err?.code === 'auth/session-changed') return
 
       if (
         mode === 'signin' &&
-        ['auth/user-not-found', 'auth/invalid-credential', 'auth/wrong-password'].includes(err.code)
+        ['auth/user-not-found', 'auth/invalid-credential', 'auth/wrong-password'].includes(err?.code)
       ) {
         const next = recordLoginFailure({ failedAttempts })
         setFailedAttempts(next.failedAttempts)
         setRetrySeconds(Math.ceil(next.retryDelayMs / 1_000))
       }
 
-      const msg =
-        err.code === 'auth/user-not-found' ||
-        err.code === 'auth/invalid-credential'
-          ? t('authInvalidCredentials')
-          : err.code === 'auth/email-already-in-use'
-            ? t('authEmailAlreadyExists')
-            : err.code === 'auth/weak-password'
-              ? t('authPasswordTooShort')
-              : t('authSomethingWentWrong')
-
-      toast.error(msg)
+      toast.error(getAuthErrorMessage(err, t, t('authSomethingWentWrong')))
     } finally {
       setSubmitting(false)
     }
@@ -245,6 +241,23 @@ export function AuthPage() {
               <button
                 type="button"
                 onClick={() => {
+                  setRole('officer')
+                  setMode('signin')
+                  setEmail('')
+                  setPassword('')
+                }}
+                className={`flex-1 py-2 text-sm font-medium rounded-md transition-all ${
+                  role === 'officer'
+                    ? 'bg-white dark:bg-gray-900 text-gray-900 dark:text-white shadow-sm'
+                    : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300'
+                }`}
+              >
+                Officer
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
                   setRole('admin')
                   setMode('signin')
                   setEmail('')
@@ -273,7 +286,7 @@ export function AuthPage() {
                 {t('authSignIn')}
               </button>
 
-              {role !== 'admin' && (
+              {role === 'citizen' && (
                 <button
                   type="button"
                   onClick={() => setMode('signup')}

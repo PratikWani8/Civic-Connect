@@ -14,7 +14,7 @@ vi.mock('@/hooks/useAuth', () => ({
   useAuth: () => ({ user: { uid: 'citizen-1', name: 'Citizen' } }),
 }))
 
-vi.mock('@/firebase/services', () => ({ db: {} }))
+vi.mock('@/firebase/services', () => ({ db: {}, ensureAppCheckToken: vi.fn(async () => null) }))
 
 vi.mock('@/firebase/endorseComplaint', () => ({
   endorseComplaint: vi.fn(),
@@ -37,6 +37,10 @@ vi.mock('@/firebase/storage', () => ({
   validateComplaintPhoto: () => ({ valid: true }),
   uploadComplaintPhoto: vi.fn(),
   uploadComplaintAudio: vi.fn(),
+}))
+
+vi.mock('@/utils/aiTriage', () => ({
+  analyzeComplaintPhoto: vi.fn(async () => null),
 }))
 
 vi.mock('@/utils/ocr', async (importOriginal) => {

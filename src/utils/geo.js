@@ -601,6 +601,137 @@ export function decodeGeohash(geohash) {
   }
 }
 
+const TERMINAL_COMPLAINT_STATUSES = new Set(['resolved', 'rejected', 'merged - duplicate'])
+
+/**
+ * Checks whether an issue is active and unresolved.
+ *
+ * @param {Object} issue
+ * @returns {boolean}
+ */
+export function isActiveUnresolvedIssue(issue) {
+  if (!issue || typeof issue !== 'object') return false
+  const status = String(issue.status || '').trim().toLowerCase()
+  return !TERMINAL_COMPLAINT_STATUSES.has(status)
+}
+
+/**
+ * Finds and returns active, unresolved complaints within the specified radius (in metres),
+ * sorted by proximity (nearest first).
+ *
+ * @param {Object} targetCoord - Target coordinate
+ * @param {Array<Object>} complaints - List of complaint objects
+ * @param {number} [radiusMeters=50] - Proximity threshold in metres
+ * @returns {Array<Object>}
+ */
+export function findNearbyActiveComplaints(targetCoord, complaints, radiusMeters = 50) {
+  if (!Array.isArray(complaints)) return []
+  const activeOnly = complaints.filter(isActiveUnresolvedIssue)
+  return findNearbyComplaints(targetCoord, activeOnly, radiusMeters)
+}
+
+/**
+ * Computes the center geohash plus its 8 neighboring geohashes at the same precision
+ * to prevent boundary-crossing misses in spatial queries.
+ *
+ * @param {string} geohash
+ * @returns {Array<string>}
+ */
+export function getGeohashNeighbors(geohash) {
+  const decoded = decodeGeohash(geohash)
+  if (!decoded) return []
+  const precision = geohash.trim().length
+  const neighbors = new Set()
+
+  for (let dLat = -1; dLat <= 1; dLat++) {
+    for (let dLng = -1; dLng <= 1; dLng++) {
+      const sampleLat = Math.max(-89.999999, Math.min(89.999999, decoded.lat + dLat * decoded.latErr * 2))
+      let sampleLng = decoded.lng + dLng * decoded.lngErr * 2
+      if (sampleLng > 180) sampleLng -= 360
+      if (sampleLng < -180) sampleLng += 360
+      neighbors.add(encodeGeohash(sampleLat, sampleLng, precision))
+    }
+  }
+
+  return Array.from(neighbors)
+}
+
+/**
+ * Builds up to 9 geohash search prefixes (center + 8 neighbors) for Firestore
+ * `array-contains-any` spatial proximity queries.
+ *
+ * @param {Object} coord - { lat, lng } or { latitude, longitude }
+ * @param {number} [precision=6] - Geohash precision (~1.2km x 0.6km cell at 6)
+ * @returns {Array<string>}
+ */
+export function getGeohashProximityPrefixes(coord, precision = 6) {
+  const parsed = parseCoordinates(coord)
+  if (!parsed) return []
+  const centerHash = encodeGeohash(parsed.lat, parsed.lng, precision)
+  return getGeohashNeighbors(centerHash)
+}
+
+/**
+ * Queries active, unresolved issues in Firestore within `radiusMeters` (default 50m)
+ * of `targetCoord` using geohash prefix indexing and exact Haversine filtering.
+ *
+ * @param {Object} firestoreDb - Firestore instance
+ * @param {Object} targetCoord - Target coordinates
+ * @param {Object} [options]
+ * @param {number} [options.radiusMeters=50]
+ * @param {number} [options.precision=6]
+ * @param {string} [options.category] - Optional category for legacy fallback query
+ * @param {Object} [options.firestoreOps] - { collection, query, where, getDocs }
+ * @returns {Promise<Array<Object>>}
+ */
+export async function queryNearbyActiveIssues(firestoreDb, targetCoord, options = {}) {
+  const {
+    radiusMeters = 50,
+    precision = 6,
+    category = null,
+    firestoreOps = null,
+  } = options
+
+  const coords = parseCoordinates(targetCoord)
+  if (!firestoreDb || !coords) return []
+
+  const ops = firestoreOps || (await import('firebase/firestore'))
+  const { collection, query, where, getDocs } = ops
+  const issuesRef = collection(firestoreDb, 'issues')
+  const prefixes = getGeohashProximityPrefixes(coords, precision)
+
+  const candidatesMap = new Map()
+
+  if (prefixes.length > 0) {
+    try {
+      const geoQuery = query(issuesRef, where('geohashPrefixes', 'array-contains-any', prefixes.slice(0, 10)))
+      const geoSnap = await getDocs(geoQuery)
+      geoSnap.forEach((docSnap) => {
+        candidatesMap.set(docSnap.id, { id: docSnap.id, ...docSnap.data() })
+      })
+    } catch (err) {
+      console.warn('Geohash proximity query failed, falling back if category provided:', err?.message || err)
+    }
+  }
+
+  // Legacy fallback for older issue documents created without `geohashPrefixes`
+  if (category) {
+    try {
+      const catQuery = query(issuesRef, where('category', '==', category))
+      const catSnap = await getDocs(catQuery)
+      catSnap.forEach((docSnap) => {
+        if (!candidatesMap.has(docSnap.id)) {
+          candidatesMap.set(docSnap.id, { id: docSnap.id, ...docSnap.data() })
+        }
+      })
+    } catch (err) {
+      console.warn('Category fallback duplicate query failed:', err?.message || err)
+    }
+  }
+
+  return findNearbyActiveComplaints(coords, Array.from(candidatesMap.values()), radiusMeters)
+}
+
 /**
  * Generates hierarchical geohash prefix set for Firestore indexing.
  * E.g. for precision 7 'ttnfucj' -> ['ttnf', 'ttnfu', 'ttnfuc', 'ttnfucj']

@@ -4,14 +4,24 @@ const DB_NAME = 'civic-connect-offline'
 const DB_VERSION = 1
 const STORE_NAME = 'pending-complaints'
 
+function notifyQueueChanged() {
+  // Queue persistence must not fail in Node tests or server-rendered contexts.
+  if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return
+
+  const EventConstructor = typeof Event === 'function' ? Event : window.Event
+  if (typeof EventConstructor === 'function') {
+    window.dispatchEvent(new EventConstructor('offline-queue-updated'))
+  }
+}
+
 function openDatabase() {
   return new Promise((resolve, reject) => {
-    if (!('indexedDB' in window)) {
+    if (typeof window === 'undefined' || !window.indexedDB) {
       reject(new Error('IndexedDB is not supported'))
       return
     }
 
-    const request = indexedDB.open(DB_NAME, DB_VERSION)
+    const request = window.indexedDB.open(DB_NAME, DB_VERSION)
 
     request.onupgradeneeded = () => {
       const db = request.result
@@ -149,6 +159,7 @@ export async function saveOfflineComplaint(complaint) {
 
     transaction.oncomplete = () => {
       db.close()
+      notifyQueueChanged()
       resolve(record)
     }
 
@@ -197,7 +208,7 @@ export async function getPendingComplaints(userId) {
 }
 
 // Update the sync status of an offline complaint ('pending' | 'syncing')
-export async function updateOfflineComplaintStatus(localId, syncStatus) {
+export async function updateOfflineComplaintStatus(localId, syncStatus, meta = {}) {
   const db = await openDatabase()
 
   return new Promise((resolve, reject) => {
@@ -218,6 +229,11 @@ export async function updateOfflineComplaintStatus(localId, syncStatus) {
         return
       }
       record.syncStatus = syncStatus
+      if (meta.evidenceAttemptId) {
+        record.evidenceAttemptIds = [...new Set([
+          ...(record.evidenceAttemptIds || []), meta.evidenceAttemptId,
+        ])]
+      }
       if (syncStatus === 'syncing') {
         record.syncAttemptAt = new Date().toISOString()
       }
@@ -226,6 +242,7 @@ export async function updateOfflineComplaintStatus(localId, syncStatus) {
 
     transaction.oncomplete = () => {
       db.close()
+      notifyQueueChanged()
       resolve(true)
     }
 
@@ -301,6 +318,7 @@ export async function removeOfflineComplaint(localId) {
 
     transaction.oncomplete = () => {
       db.close()
+      notifyQueueChanged()
       resolve(true)
     }
 
@@ -315,4 +333,27 @@ export async function removeOfflineComplaint(localId) {
 export async function getPendingComplaintCount(userId) {
   const complaints = await getPendingComplaints(userId)
   return complaints.length
+}
+
+// Count all queued complaints, including entries currently being synchronized.
+export async function getOfflineComplaintCount(userId) {
+  const db = await openDatabase()
+
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(STORE_NAME, 'readonly')
+    const request = transaction.objectStore(STORE_NAME).getAll()
+
+    request.onsuccess = () => {
+      const count = (request.result || []).filter(
+        (complaint) => !userId || complaint.userId === userId
+      ).length
+      db.close()
+      resolve(count)
+    }
+
+    request.onerror = () => {
+      db.close()
+      reject(request.error)
+    }
+  })
 }

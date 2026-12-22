@@ -10,10 +10,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { Footer } from './Footer'
 import { BackToTop } from '@/components/common/BackToTop'
 import { LanguageProvider } from '@/contexts/LanguageContext'
-import {
-  DEFAULT_OFFICE_HOURS,
-  MUNICIPAL_SLA_SUMMARY,
-} from '@/data/municipalData'
+import { DEFAULT_OFFICE_HOURS } from '@/data/municipalData'
 import { DEFAULT_MUNICIPAL_WARDS } from '@/utils/spotlightSearch'
 
 describe('Footer Component', () => {
@@ -49,195 +46,83 @@ describe('Footer Component', () => {
     })
   }
 
-  describe('Footer Rendering', () => {
-    it('renders the footer element with accessible landmark label', () => {
-      renderFooter()
-      const footer = container.querySelector('footer')
-      expect(footer).not.toBeNull()
-      expect(footer.getAttribute('aria-label')).toBe('Municipal Portal Footer')
-    })
+  function openDetail(label) {
+    const button = Array.from(container.querySelectorAll('button')).find(
+      (item) => item.textContent === label
+    )
+    expect(button).toBeDefined()
+    act(() => button.click())
+    return document.body.querySelector('[role="dialog"]')
+  }
 
-    it('renders all four primary municipal column sections', () => {
-      renderFooter()
-      const headings = Array.from(container.querySelectorAll('h3')).map((h) =>
-        h.textContent.trim()
-      )
-
-      expect(headings).toContain('Quick Citizen Links')
-      expect(headings).toContain('Zonal Office Hours')
-      expect(headings).toContain('Legal & Citizen Charter')
-
-      expect(container.textContent).toContain('CivicConnect')
-      expect(container.textContent).toContain('Municipal Grievance Portal')
-    })
-
-    it('displays introductory municipal purpose and public desk credentials', () => {
-      renderFooter()
-      expect(container.textContent).toContain(
-        'CivicConnect is the official digital civic engagement and grievance redressal platform'
-      )
-      expect(container.textContent).toContain(
-        'Urban Local Governance & Public Works Desk'
-      )
-    })
-
-    it('renders copyright notice, portal status badge and official disclaimer', () => {
-      renderFooter()
-      const currentYear = new Date().getFullYear().toString()
-      expect(container.textContent).toContain(currentYear)
-      expect(container.textContent).toContain('CivicConnect Municipal Corporation')
-      expect(container.textContent).toContain('Portal Operational')
-      expect(container.textContent).toContain('SLA Monitored')
-    })
+  it('groups the municipal footer into four sections', () => {
+    renderFooter()
+    expect(container.querySelector('footer').getAttribute('aria-label')).toBe('Municipal Portal Footer')
+    expect(Array.from(container.querySelectorAll('h3'), (h) => h.textContent)).toEqual([
+      'CivicConnect', 'Citizen services', 'Municipal support', 'Legal & policy',
+    ])
+    expect(container.textContent).toContain('Municipal Grievance Portal')
+    expect(container.textContent).toContain(new Date().getFullYear().toString())
   })
 
-  describe('Navigation & Quick Citizen Links', () => {
-    it('renders all essential citizen service links with valid routes', () => {
-      renderFooter()
-      const links = Array.from(container.querySelectorAll('a'))
-      const hrefs = links.map((a) => a.getAttribute('href'))
-
-      expect(hrefs).toContain('/report')
-      expect(hrefs).toContain('/my-reports')
-      expect(hrefs).toContain('/dashboard')
-      expect(hrefs).toContain('/notifications')
-      expect(hrefs).toContain('/help')
-      expect(hrefs).toContain('/profile')
+  it('keeps service and support destinations accessible without duplicate tracking links', () => {
+    renderFooter()
+    const links = Array.from(container.querySelectorAll('a'))
+    const routes = Object.fromEntries(links.map((a) => [a.textContent, a.getAttribute('href')]))
+    expect(routes).toMatchObject({
+      'File a Grievance': '/report',
+      'Track a complaint': '/my-reports',
+      'Help & support': '/help',
+      'Citizen Dashboard': '/dashboard',
+      'Citizen Notifications': '/notifications',
+      'Citizen Profile & Civic Karma': '/profile',
+      'Privacy Policy': '/help',
+      'Terms and Conditions': '/help',
+      'admin_contact@civic.in': 'mailto:admin_contact@civic.in',
     })
-
-    it('displays exact citizen navigation link labels', () => {
-      renderFooter()
-      expect(container.textContent).toContain('File a Grievance')
-      expect(container.textContent).toContain('Track Complaint')
-      expect(container.textContent).toContain('Citizen Dashboard')
-      expect(container.textContent).toContain('Grievance History')
-      expect(container.textContent).toContain('Citizen Notifications')
-      expect(container.textContent).toContain('Help & Support Desk')
-    })
-
-    it('renders legal and RTI navigation links using verified application routes', () => {
-      renderFooter()
-      const legalNav = container.querySelector('nav[aria-label="Legal and RTI links"]')
-      expect(legalNav).not.toBeNull()
-
-      const legalLinks = Array.from(legalNav.querySelectorAll('a'))
-      const linkTexts = legalLinks.map((l) => l.textContent.trim())
-
-      expect(linkTexts).toContain('Citizen Charter')
-      expect(linkTexts).toContain('Right to Information (RTI)')
-      expect(linkTexts).toContain('Privacy Policy')
-      expect(linkTexts).toContain('Terms and Conditions')
-
-      legalLinks.forEach((link) => {
-        expect(link.getAttribute('href')).toBe('/help')
-      })
-    })
+    expect(links.filter((a) => a.getAttribute('href') === '/my-reports')).toHaveLength(1)
   })
 
-  describe('Municipal Information & Zonal Hours', () => {
-    it('renders office hours with sample reference identification when supported by data', () => {
-      renderFooter({ officeHours: DEFAULT_OFFICE_HOURS })
-      expect(container.textContent).toContain('Sample Office Hours (Reference)')
-      expect(container.textContent).toContain('09:30 AM – 05:30 PM (Mon – Fri)')
-      expect(container.textContent).toContain('09:30 AM – 01:30 PM (1st & 3rd Sat)')
-      expect(container.textContent).toContain('Closed for In-Person Counters')
-    })
-
-    it('does not render office hours section when officeHours is false or null', () => {
-      renderFooter({ officeHours: null })
-      expect(container.textContent).not.toContain('Office Hours (Sample / Reference)')
-      expect(container.textContent).not.toContain('09:30 AM – 05:30 PM (Mon – Fri)')
-    })
-
-    it('renders ward directory when wards data is available', () => {
-      renderFooter({ wards: DEFAULT_MUNICIPAL_WARDS })
-      expect(container.textContent).toContain('Municipal Wards & Jurisdiction')
-      expect(container.textContent).toContain('12 Wards Active')
-      expect(container.textContent).toContain('Ward 1')
-      expect(container.textContent).toContain('Ward 2')
-    })
-
-    it('displays fallback state when ward data is unavailable or empty', () => {
-      renderFooter({ wards: [] })
-      expect(container.textContent).toContain(
-        'Ward directory data unavailable for unconfigured sectors'
-      )
-    })
-
-    it('renders contact information with verified support email and 24x7 desk disclosure', () => {
-      renderFooter()
-      expect(container.textContent).toContain('admin_contact@civic.in')
-      expect(container.textContent).toContain('Available 24x7 via CivicConnect Portal')
-      expect(container.textContent).not.toContain('1913')
-    })
-
-    it('displays verified SLA durations matching project sla.js calculations', () => {
-      renderFooter({ slaSummary: MUNICIPAL_SLA_SUMMARY })
-      expect(container.textContent).toContain('Grievance Redressal SLA')
-      expect(container.textContent).toContain('Water & Electricity')
-      expect(container.textContent).toContain('24 Hours')
-      expect(container.textContent).toContain('Sanitation & Solid Waste')
-      expect(container.textContent).toContain('48 Hours')
-      expect(container.textContent).toContain('Roads & Infrastructure')
-      expect(container.textContent).toContain('7 Days')
-    })
+  it('discloses sample hours with readable time ranges', () => {
+    renderFooter()
+    expect(container.textContent).not.toContain('09:30')
+    const dialog = openDetail('Zonal Office Hours')
+    expect(dialog.textContent).toContain(DEFAULT_OFFICE_HOURS.title)
+    expect(dialog.textContent).toContain(DEFAULT_OFFICE_HOURS.weekdays)
+    expect(dialog.textContent).toContain(DEFAULT_OFFICE_HOURS.saturday)
+    expect(dialog.textContent).toContain(DEFAULT_OFFICE_HOURS.sunday)
+    expect(dialog.textContent).toContain('Available 24x7 via CivicConnect Portal')
   })
 
-  describe('Interactive Modal Dialogs', () => {
-    it('opens Ward Directory dialog with supported municipal wards upon clicking View Directory', () => {
-      renderFooter()
-      const viewDirBtn = container.querySelector(
-        'button[aria-label="View complete Ward Directory"]'
-      )
-      expect(viewDirBtn).not.toBeNull()
+  it('handles missing hours and an empty directory', () => {
+    renderFooter({ officeHours: null, wards: [] })
+    expect(container.textContent).not.toContain('Zonal Office Hours')
+    expect(openDetail('Municipal Wards & Jurisdiction').textContent).toContain('0 Wards')
+  })
 
-      act(() => {
-        viewDirBtn.click()
-      })
+  it('shows all configured wards on request', () => {
+    renderFooter()
+    const dialog = openDetail('Municipal Wards & Jurisdiction')
+    expect(dialog.textContent).toContain('Municipal Ward Directory')
+    DEFAULT_MUNICIPAL_WARDS.forEach((ward) => expect(dialog.textContent).toContain(ward))
+  })
 
-      const dialog = document.body.querySelector('[role="dialog"]')
-      expect(dialog).not.toBeNull()
-      expect(dialog.textContent).toContain('Municipal Ward Directory')
-      expect(dialog.textContent).toContain('12 Wards Configured')
-      DEFAULT_MUNICIPAL_WARDS.forEach((ward) => {
-        expect(dialog.textContent).toContain(ward)
-      })
-    })
+  it('keeps deadlines in the citizen charter dialog', () => {
+    renderFooter()
+    expect(container.querySelector('table')).toBeNull()
+    const dialog = openDetail('Citizen Charter & SLA')
+    expect(dialog.textContent).toContain('Key Charter Commitments')
+    const table = dialog.querySelector('table')
+    for (const duration of ['24 Hours', '48 Hours', '7 Days']) {
+      expect(table.textContent).toContain(duration)
+    }
+  })
 
-    it('opens Citizen Charter dialog with SLA table upon clicking Details', () => {
-      renderFooter()
-      const charterBtn = container.querySelector(
-        'button[aria-label="View Grievance Redressal Citizen Charter"]'
-      )
-      expect(charterBtn).not.toBeNull()
-
-      act(() => {
-        charterBtn.click()
-      })
-
-      const dialog = document.body.querySelector('[role="dialog"]')
-      expect(dialog).not.toBeNull()
-      expect(dialog.textContent).toContain('Citizen Grievance Redressal Charter')
-      expect(dialog.textContent).toContain('Statutory Redressal SLA Deadlines')
-      expect(dialog.textContent).toContain('Key Charter Commitments')
-    })
-
-    it('opens RTI guidelines dialog upon clicking Guidelines', () => {
-      renderFooter()
-      const rtiBtn = container.querySelector(
-        'button[aria-label="View RTI guidelines and nodal information"]'
-      )
-      expect(rtiBtn).not.toBeNull()
-
-      act(() => {
-        rtiBtn.click()
-      })
-
-      const dialog = document.body.querySelector('[role="dialog"]')
-      expect(dialog).not.toBeNull()
-      expect(dialog.textContent).toContain('Right to Information (RTI) Compliance')
-      expect(dialog.textContent).toContain('Public Records & Transparency Guidelines')
-    })
+  it('offers a single RTI action opening the guidelines', () => {
+    renderFooter()
+    expect(container.textContent.match(/Right to Information/g)).toHaveLength(1)
+    const dialog = openDetail('Right to Information (RTI)')
+    expect(dialog.textContent).toContain('Public Records & Transparency Guidelines')
   })
 
   describe('Responsive and Accessibility Checks', () => {

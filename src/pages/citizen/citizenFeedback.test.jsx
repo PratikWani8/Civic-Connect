@@ -120,12 +120,14 @@ describe('ComplaintDetailsPage resolution feedback integration', () => {
     })
   }
 
-  it('invites the owner to leave feedback once the complaint is resolved', async () => {
+  it('shows the satisfaction prompt to the owner once the complaint is resolved', async () => {
     await renderPage()
 
-    expect(container.textContent).toContain('Resolution feedback')
-    expect(container.textContent).toContain('Tell us how the work went.')
-    expect(container.textContent).toContain('Leave feedback')
+    expect(container.textContent).toContain(
+      'Was this issue resolved satisfactorily by the municipal team?'
+    )
+    expect(container.textContent).toContain('Share feedback')
+    expect(container.querySelector('[data-testid="resolution-feedback-widget"]')).toBeTruthy()
   })
 
   it('shows the submitted feedback instead of the form', async () => {
@@ -141,15 +143,11 @@ describe('ComplaintDetailsPage resolution feedback integration', () => {
 
     await renderPage()
 
-    expect(container.textContent).toContain(
-      'Thank you! Your feedback was submitted.'
-    )
-    expect(container.textContent).toContain('Very satisfied')
+    expect(container.textContent).toContain('Satisfaction recorded')
+    expect(container.textContent).toContain('Satisfied')
     expect(container.textContent).toContain('Quick response')
-    expect(container.textContent).toContain(
-      'Streetlight repaired within 24 hours.'
-    )
-    expect(container.textContent).not.toContain('Leave feedback')
+    expect(container.querySelector('[data-testid="resolution-feedback-stamp"]')).toBeTruthy()
+    expect(container.textContent).not.toContain('Share feedback')
   })
 
   it.each(['Pending', 'In Progress', 'Rejected', 'Reopened'])(
@@ -163,8 +161,10 @@ describe('ComplaintDetailsPage resolution feedback integration', () => {
 
       await renderPage()
 
-      expect(container.textContent).not.toContain('Resolution feedback')
-      expect(container.textContent).not.toContain('Leave feedback')
+      expect(container.textContent).not.toContain(
+        'Was this issue resolved satisfactorily by the municipal team?'
+      )
+      expect(container.textContent).not.toContain('Share feedback')
     }
   )
 
@@ -177,6 +177,6 @@ describe('ComplaintDetailsPage resolution feedback integration', () => {
 
     await renderPage()
 
-    expect(container.textContent).not.toContain('Resolution feedback')
+    expect(container.querySelector('[data-testid="resolution-feedback-widget"]')).toBeNull()
   })
 })

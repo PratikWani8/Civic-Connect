@@ -30,6 +30,7 @@ vi.mock('firebase/firestore', () => ({
       })
     ),
   serverTimestamp: () => 'SERVER_TIMESTAMP',
+  increment: (n) => n,
 }))
 
 describe('dispatchComplaintToOfficer Transaction', () => {

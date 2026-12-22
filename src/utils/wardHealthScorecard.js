@@ -114,7 +114,7 @@ export function resolveComplaintWard(complaint, wards = getNormalizedWards()) {
     }
   }
 
-  return wards[0] || null
+  return null
 }
 
 /**
@@ -143,11 +143,16 @@ export function calculateWardHealthScorecards(
     })
   }
 
+  const unassignedComplaints = []
+
   for (const complaint of filtered) {
     const resolvedWard = resolveComplaintWard(complaint, wards)
-    const wardId = resolvedWard?.wardId || wards[0]?.wardId
+    const wardId = resolvedWard?.wardId
+
     if (wardId && wardMap.has(wardId)) {
       wardMap.get(wardId).complaints.push(complaint)
+    } else {
+      unassignedComplaints.push(complaint)
     }
   }
 
@@ -349,6 +354,7 @@ export function calculateWardHealthScorecards(
     wardScorecards,
     citywideSummary,
     filteredComplaints: filtered,
+    unassignedComplaints,
   }
 }
 
