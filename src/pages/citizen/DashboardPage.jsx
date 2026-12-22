@@ -1,5 +1,5 @@
 
-import { useState, useEffect, lazy, Suspense } from 'react'
+import { useState, useEffect, useMemo, lazy, Suspense } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import {
@@ -173,21 +173,26 @@ export function DashboardPage() {
       () => setEditTarget(null)
     )
 
-  const total = complaints.length
+  const { total, pending, inProgress, resolved } = useMemo(() => {
+    let pendingCount = 0
+    let inProgressCount = 0
+    let resolvedCount = 0
 
-  const pending = complaints.filter(
-    (c) => c.status === 'Pending' || c.status === 'Reopened'
-  ).length
+    for (const c of complaints) {
+      if (c.status === 'Pending' || c.status === 'Reopened') pendingCount += 1
+      else if (c.status === 'In Progress') inProgressCount += 1
+      else if (c.status === 'Resolved') resolvedCount += 1
+    }
 
-  const inProgress = complaints.filter(
-    (c) => c.status === 'In Progress'
-  ).length
+    return {
+      total: complaints.length,
+      pending: pendingCount,
+      inProgress: inProgressCount,
+      resolved: resolvedCount,
+    }
+  }, [complaints])
 
-  const resolved = complaints.filter(
-    (c) => c.status === 'Resolved'
-  ).length
-
-  const recent = complaints.slice(0, 5)
+  const recent = useMemo(() => complaints.slice(0, 5), [complaints])
 
   const stats = [
     {
