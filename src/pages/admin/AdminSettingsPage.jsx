@@ -79,11 +79,20 @@ export function AdminSettingsPage() {
   const { user } = useAuth()
   const { t } = useLanguage()
 
-  const [city, setCity] = useState('New York')
-  const [email, setEmail] = useState('admin@civicconnect.gov')
-  const [autoAssign, setAutoAssign] = useState(true)
+  const [settings, setSettings] = useState({
+    city: 'New York',
+    email: 'admin@civicconnect.gov',
+    autoAssign: true,
+  })
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+
+  const handleFieldChange = (field, value) => {
+    setSettings((previousSettings) => ({
+      ...previousSettings,
+      [field]: value,
+    }))
+  }
 
   const [permissionStatus, setPermissionStatus] = useState(() =>
     getPushPermissionStatus()
@@ -116,9 +125,12 @@ export function AdminSettingsPage() {
 
         const data = snap.data()
 
-        if (data.city !== undefined) setCity(data.city)
-        if (data.adminEmail !== undefined) setEmail(data.adminEmail)
-        if (data.autoAssign !== undefined) setAutoAssign(data.autoAssign)
+        setSettings((previousSettings) => ({
+          ...previousSettings,
+          ...(data.city !== undefined ? { city: data.city } : {}),
+          ...(data.adminEmail !== undefined ? { email: data.adminEmail } : {}),
+          ...(data.autoAssign !== undefined ? { autoAssign: data.autoAssign } : {}),
+        }))
       })
       .catch((err) => {
         console.error('Settings load error:', err)
@@ -185,8 +197,8 @@ export function AdminSettingsPage() {
 
     if (saving) return
 
-    const cleanCity = city.trim()
-    const cleanEmail = email.trim()
+    const cleanCity = settings.city.trim()
+    const cleanEmail = settings.email.trim()
 
     if (!cleanCity) {
       toast.error(t('adminEnterCity'))
@@ -206,7 +218,7 @@ export function AdminSettingsPage() {
         {
           city: cleanCity,
           adminEmail: cleanEmail,
-          autoAssign,
+          autoAssign: settings.autoAssign,
           updatedAt: serverTimestamp(),
         },
         { merge: true }
@@ -423,8 +435,8 @@ export function AdminSettingsPage() {
                 <Label htmlFor="city">{t('adminCityMunicipality')}</Label>
                 <Input
                   id="city"
-                  value={city}
-                  onChange={(e) => setCity(e.target.value)}
+                  value={settings.city}
+                  onChange={(e) => handleFieldChange('city', e.target.value)}
                   disabled={loading}
                 />
               </div>
@@ -434,8 +446,8 @@ export function AdminSettingsPage() {
                 <Input
                   id="adminEmail"
                   type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  value={settings.email}
+                  onChange={(e) => handleFieldChange('email', e.target.value)}
                   disabled={loading}
                 />
               </div>
@@ -456,18 +468,18 @@ export function AdminSettingsPage() {
                   type="button"
                   role="switch"
                   aria-label={t('adminAutoAssignReports')}
-                  aria-checked={autoAssign}
+                  aria-checked={settings.autoAssign}
                   disabled={loading}
-                  onClick={() => setAutoAssign(!autoAssign)}
+                  onClick={() => handleFieldChange('autoAssign', !settings.autoAssign)}
                   className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors disabled:opacity-50 ${
-                    autoAssign
+                    settings.autoAssign
                       ? 'bg-primary-600'
                       : 'bg-gray-300 dark:bg-gray-700'
                   }`}
                 >
                   <span
                     className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                      autoAssign ? 'translate-x-6' : 'translate-x-1'
+                      settings.autoAssign ? 'translate-x-6' : 'translate-x-1'
                     }`}
                   />
                 </button>
