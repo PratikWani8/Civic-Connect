@@ -494,10 +494,10 @@ export function AdminDashboardPage() {
 
               <CardContent>
                 {loading ? (
-                  <div className="flex items-center justify-center py-12">
+                  <div role="status" aria-label="Loading reports" className="flex items-center justify-center py-12">
                     <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary-600 border-t-transparent" />
                   </div>
-                ) : recentReports.length === 0 ? (
+                ) : !loading && recentReports.length === 0 ? (
                   <div className="flex flex-col items-center justify-center py-12">
                     <Flag className="h-10 w-10 text-gray-300 dark:text-gray-600 mb-3" />
                     <p className="text-sm text-gray-500 dark:text-gray-400">
