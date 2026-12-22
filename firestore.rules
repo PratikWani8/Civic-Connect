@@ -1084,5 +1084,14 @@ service cloud.firestore {
         allow update, delete: if isAdmin();
       }
     }
+
+    // ---------------------------------------------------------------------
+    // Civic Service Equity Analyzer (Admin & Officer only)
+    // ---------------------------------------------------------------------
+
+    match /equityConfigurations/{configId} {
+      allow read: if isAdmin() || isOfficer();
+      allow write: if isAdmin();
+    }
   }
 }
