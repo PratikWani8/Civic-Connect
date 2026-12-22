@@ -204,4 +204,35 @@ describe('ComplaintLocationMap', () => {
       'Network unavailable'
     )
   })
+
+  it('renders an ARIA region landmark with accessible name "Complaint location map"', () => {
+    mounted = mount(
+      createElement(ComplaintLocationMap, {
+        latitude: 19.076,
+        longitude: 72.8777,
+      })
+    )
+
+    const region = mounted.container.querySelector('[role="region"]')
+    expect(region).not.toBeNull()
+    expect(region.getAttribute('aria-label')).toBe('Complaint location map')
+  })
+
+  it('adds visible keyboard focus indicators to interactive map controls', () => {
+    mounted = mount(
+      createElement(ComplaintLocationMap, {
+        selectable: true,
+        onLocationSelect: vi.fn(),
+      })
+    )
+
+    const buttons = Array.from(mounted.container.querySelectorAll('button'))
+    const locationButton = buttons.find((btn) =>
+      btn.textContent?.includes('Use current location')
+    )
+    expect(locationButton).toBeDefined()
+    expect(locationButton.className).toContain('focus-visible:outline-none')
+    expect(locationButton.className).toContain('focus-visible:ring-2')
+    expect(locationButton.className).toContain('focus-visible:ring-primary-500')
+  })
 })
