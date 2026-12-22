@@ -29,6 +29,9 @@ export function ProtectedRoute({ children, requiredRole }) {
     if (user.role === 'admin') {
       return <Navigate to="/admin/dashboard" replace />
     }
+    if (user.role === 'officer') {
+      return <Navigate to="/officer" replace />
+    }
 
     return <Navigate to="/dashboard" replace />
   }

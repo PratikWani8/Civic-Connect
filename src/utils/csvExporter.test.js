@@ -35,15 +35,13 @@ const COL = Object.fromEntries(COMPLAINT_CSV_HEADERS.map((h, i) => [h, i]))
 describe('COMPLAINT_CSV_HEADERS', () => {
   it('has the expected columns in order', () => {
     expect(COMPLAINT_CSV_HEADERS).toEqual([
-      'Ticket ID',
+      'Tracking ID',
       'Title',
       'Category',
       'Department',
       'Status',
       'Address',
       'Created Date',
-      'Assigned Worker',
-      'Worker Phone',
     ])
   })
 })
@@ -59,9 +57,7 @@ describe('complaintToCsvRow', () => {
       'Roads',
       'Pending',
       'Main Rd',
-      '2026-11-12',
-      'Ravi',
-      '+91 9876543210',
+      'Nov 12, 2026',
     ])
   })
 
@@ -76,8 +72,6 @@ describe('complaintToCsvRow', () => {
         '', // no fabricated "Pending"
         '',
         '',
-        'Not assigned',
-        '',
       ])
     } finally {
       vi.useRealTimers()
@@ -89,13 +83,22 @@ describe('complaintToCsvRow', () => {
     expect(() => complaintToCsvRow(undefined)).not.toThrow()
   })
 
-  it('treats a worker without a phone (or without a name) sensibly', () => {
-    expect(complaintToCsvRow(complaint({ assignedWorker: { name: 'Ravi' } }))[COL['Worker Phone']]).toBe('')
-    expect(complaintToCsvRow(complaint({ assignedWorker: null }))[COL['Assigned Worker']]).toBe('Not assigned')
+  it('keeps worker contact information out of the admin export', () => {
+    const csv = buildComplaintsCsv([complaint()])
+    expect(csv).not.toContain('Ravi')
+    expect(csv).not.toContain('9876543210')
+  })
+
+  it('uses the selected language for report dates', () => {
+    const date = new Date(2026, 10, 12)
+    const [, row] = parseCsv(buildComplaintsCsv([complaint({ createdAt: ts(date) })], 'hi'))
+    expect(row[COL['Created Date']]).toBe(
+      date.toLocaleDateString('hi-IN', { month: 'short', day: 'numeric', year: 'numeric' })
+    )
   })
 })
 
-describe('Ticket ID', () => {
+describe('Tracking ID', () => {
   it('is identical to getDisplayId (what the admin page and PDF show)', () => {
     const cases = [
       complaint(),
@@ -106,17 +109,17 @@ describe('Ticket ID', () => {
       {},
     ]
     for (const c of cases) {
-      expect(complaintToCsvRow(c)[COL['Ticket ID']]).toBe(getDisplayId(c))
+      expect(complaintToCsvRow(c)[COL['Tracking ID']]).toBe(getDisplayId(c))
     }
   })
 
   it('uses complaintId when present, ignoring the legacy ticketId and the document id', () => {
     const row = complaintToCsvRow(complaint({ complaintId: 'CMP-2026-0042', ticketId: 'CMP-2026-9999', id: 'abc' }))
-    expect(row[COL['Ticket ID']]).toBe('CMP-2026-0042')
+    expect(row[COL['Tracking ID']]).toBe('CMP-2026-0042')
   })
 
   it('never leaks the raw Firestore document id', () => {
-    const id = complaintToCsvRow({ id: 'Zk3f9QxRawDocId', complaintId: '' })[COL['Ticket ID']]
+    const id = complaintToCsvRow({ id: 'Zk3f9QxRawDocId', complaintId: '' })[COL['Tracking ID']]
     expect(id).not.toContain('Zk3f9QxRawDocId')
     expect(id).toMatch(/^CMP-\d{4}-XXXX$/)
   })
@@ -126,20 +129,20 @@ describe('Created Date', () => {
   const dateOf = (createdAt) => complaintToCsvRow(complaint({ createdAt }))[COL['Created Date']]
 
   it('converts a Firestore Timestamp (toDate)', () => {
-    expect(dateOf(ts(new Date(2026, 3, 9, 18, 45)))).toBe('2026-04-09')
+    expect(dateOf(ts(new Date(2026, 3, 9, 18, 45)))).toBe('Apr 9, 2026')
   })
 
   it('converts a JavaScript Date', () => {
-    expect(dateOf(new Date(2026, 0, 5))).toBe('2026-01-05')
+    expect(dateOf(new Date(2026, 0, 5))).toBe('Jan 5, 2026')
   })
 
   it('converts a { seconds } timestamp object', () => {
-    expect(dateOf({ seconds: new Date(2026, 2, 3, 12).getTime() / 1000 })).toBe('2026-03-03')
+    expect(dateOf({ seconds: new Date(2026, 2, 3, 12).getTime() / 1000 })).toBe('Mar 3, 2026')
   })
 
   it('uses the local calendar day near midnight', () => {
-    expect(dateOf(new Date(2026, 5, 15, 23, 59))).toBe('2026-06-15')
-    expect(dateOf(new Date(2026, 5, 15, 0, 1))).toBe('2026-06-15')
+    expect(dateOf(new Date(2026, 5, 15, 23, 59))).toBe('Jun 15, 2026')
+    expect(dateOf(new Date(2026, 5, 15, 0, 1))).toBe('Jun 15, 2026')
   })
 
   it('leaves the cell empty for missing or invalid dates', () => {
@@ -192,18 +195,17 @@ describe('buildComplaintsCsv', () => {
   it('round-trips a full complaint exactly', () => {
     const rows = parseCsv(buildComplaintsCsv([complaint()]))
     expect(rows[0]).toEqual(COMPLAINT_CSV_HEADERS)
-    expect(rows[1]).toEqual(complaintToCsvRow(complaint()).map((v) => (v.startsWith('+') ? `'${v}` : v)))
+    expect(rows[1]).toEqual(complaintToCsvRow(complaint()))
   })
 
   it('preserves Unicode text', () => {
     const rows = parseCsv(
       buildComplaintsCsv([
-        complaint({ title: 'सड़क में गड्ढा', address: 'राजपुर रोड, देहरादून 🚧', assignedWorker: { name: 'रवि कुमार', phone: '' } }),
+        complaint({ title: 'सड़क में गड्ढा', address: 'राजपुर रोड, देहरादून 🚧' }),
       ])
     )
     expect(rows[1][COL.Title]).toBe('सड़क में गड्ढा')
     expect(rows[1][COL.Address]).toBe('राजपुर रोड, देहरादून 🚧')
-    expect(rows[1][COL['Assigned Worker']]).toBe('रवि कुमार')
   })
 })
 
@@ -215,9 +217,7 @@ describe('formula injection in every exported field', () => {
     Department: (v) => ({ department: v }),
     Status: (v) => ({ status: v }),
     Address: (v) => ({ address: v }),
-    'Assigned Worker': (v) => ({ assignedWorker: { name: v, phone: '' } }),
-    'Worker Phone': (v) => ({ assignedWorker: { name: 'Ravi', phone: v } }),
-    'Ticket ID': (v) => ({ complaintId: v }),
+    'Tracking ID': (v) => ({ complaintId: v }),
   }
 
   for (const [column, make] of Object.entries(textFields)) {
@@ -239,7 +239,6 @@ describe('formula injection in every exported field', () => {
       department: '-1',
       status: '@SUM(1)',
       address: ' =cmd|calc',
-      assignedWorker: { name: '\t=1', phone: '\r+1' },
     })
     const [, row] = parseCsv(buildComplaintsCsv([evil]))
     for (const cell of row) {
@@ -250,15 +249,15 @@ describe('formula injection in every exported field', () => {
 
 describe('buildComplaintsCsvFilename', () => {
   it('uses the local date', () => {
-    expect(buildComplaintsCsvFilename(new Date(2026, 0, 5, 23, 59))).toBe('civic_connect_reports_2026-01-05.csv')
+    expect(buildComplaintsCsvFilename(new Date(2026, 0, 5, 23, 59))).toBe('civic-reports-2026-01-05.csv')
   })
 
   it('defaults to today and always ends in .csv', () => {
-    expect(buildComplaintsCsvFilename()).toMatch(/^civic_connect_reports_\d{4}-\d{2}-\d{2}\.csv$/)
+    expect(buildComplaintsCsvFilename()).toMatch(/^civic-reports-\d{4}-\d{2}-\d{2}\.csv$/)
   })
 
   it('falls back to a plain name for an invalid date', () => {
-    expect(buildComplaintsCsvFilename(new Date('nope'))).toBe('civic_connect_reports.csv')
+    expect(buildComplaintsCsvFilename(new Date('nope'))).toBe('civic-reports.csv')
   })
 })
 
@@ -297,7 +296,7 @@ describe('exportComplaintsToCSV', () => {
     expect(exportComplaintsToCSV(list)).toBe(2)
 
     expect(dl.click).toHaveBeenCalledTimes(1)
-    expect(dl.name()).toBe('civic_connect_reports_2026-11-12.csv')
+    expect(dl.name()).toBe('civic-reports-2026-11-12.csv')
 
     const blob = dl.create.mock.calls[0][0]
     expect(blob.type).toContain('text/csv')
@@ -306,7 +305,7 @@ describe('exportComplaintsToCSV', () => {
 
     const rows = parseCsv(new TextDecoder().decode(bytes.slice(3)))
     expect(rows).toHaveLength(3)
-    expect(rows.slice(1).map((r) => r[COL['Ticket ID']])).toEqual(['CMP-2026-0001', 'CMP-2026-0002'])
+    expect(rows.slice(1).map((r) => r[COL['Tracking ID']])).toEqual(['CMP-2026-0001', 'CMP-2026-0002'])
 
     vi.runAllTimers()
     expect(dl.revoke).toHaveBeenCalledWith('blob:fake')

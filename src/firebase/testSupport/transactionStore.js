@@ -26,6 +26,7 @@ export function createTransactionStore(initial = {}) {
           },
           set(key, data, options) { writes.push({ key, data, merge: options?.merge }) },
           update(key, data) { writes.push({ key, data, merge: true, update: true }) },
+          delete(key) { writes.push({ key, remove: true }) },
         })
         if (store.beforeCommit) { const hook = store.beforeCommit; store.beforeCommit = null; hook() }
         if ([...reads].some(([key, read]) => read.version !== (versions.get(key) || 0))) {
@@ -35,8 +36,12 @@ export function createTransactionStore(initial = {}) {
         if (store.failCommit) throw store.failCommit
         // Validate the complete batch before applying any writes.
         if (writes.some(write => write.update && !documents.has(write.key))) throw new Error('not-found')
-        for (const { key, data, merge } of writes) {
-          store.write(key, merge ? { ...store.read(key), ...data } : data)
+        for (const { key, data, merge, remove } of writes) {
+          if (remove) {
+            store.remove(key)
+          } else {
+            store.write(key, merge ? { ...store.read(key), ...data } : data)
+          }
         }
         return result
       }

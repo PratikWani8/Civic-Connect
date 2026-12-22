@@ -32,6 +32,19 @@ beforeEach(() => {
 })
 
 describe('AccessibilityBar', () => {
+  it('closes the disclosure on Escape and restores trigger focus', () => {
+    renderAccessibilityBar()
+    const trigger = screen.getByRole('button', { name: 'Accessibility settings' })
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(trigger)
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    const reset = screen.getByRole('button', { name: 'Reset text size' })
+    reset.focus()
+    fireEvent.keyDown(reset, { key: 'Escape' })
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    expect(trigger).toHaveFocus()
+  })
+
   it('renders all accessibility controls', () => {
     renderAccessibilityBar()
 

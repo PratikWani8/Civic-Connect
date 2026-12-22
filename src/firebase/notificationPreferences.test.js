@@ -1,5 +1,5 @@
 
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore'
 import { db } from './services'
 import {
@@ -19,16 +19,37 @@ vi.mock('./services', () => ({
   db: {},
 }))
 
+function createStorageMock() {
+  const store = new Map()
+  return {
+    get length() {
+      return store.size
+    },
+    clear: () => store.clear(),
+    getItem: (key) => (store.has(String(key)) ? store.get(String(key)) : null),
+    key: (index) => Array.from(store.keys())[index] ?? null,
+    removeItem: (key) => store.delete(String(key)),
+    setItem: (key, value) => {
+      store.set(String(key), String(value))
+    },
+  }
+}
+
 describe('notification preferences', () => {
   const uid = 'test-user-123'
   const storageKey = `civic-connect-notification-preferences-${uid}`
 
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.stubGlobal('localStorage', createStorageMock())
     localStorage.clear()
 
     doc.mockReturnValue('user-document')
     serverTimestamp.mockReturnValue('SERVER_TIMESTAMP')
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
   })
 
   it('returns default preferences when no user is signed in', async () => {
@@ -68,6 +89,26 @@ describe('notification preferences', () => {
     const result = await loadNotificationPreferences(uid)
 
     expect(result).toEqual(DEFAULT_NOTIFICATION_PREFERENCES)
+  })
+
+  it('enables push when legacy pushNotificationsEnabled is true and notificationPreferences is absent', async () => {
+    getDoc.mockResolvedValue({
+      exists: () => true,
+      data: () => ({
+        pushNotificationsEnabled: true,
+      }),
+    })
+
+    const result = await loadNotificationPreferences(uid)
+
+    expect(result).toEqual({
+      ...DEFAULT_NOTIFICATION_PREFERENCES,
+      push: true,
+    })
+    expect(JSON.parse(localStorage.getItem(storageKey))).toEqual({
+      ...DEFAULT_NOTIFICATION_PREFERENCES,
+      push: true,
+    })
   })
 
   it('uses localStorage when Firestore cannot be reached', async () => {

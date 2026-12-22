@@ -1,20 +1,24 @@
 
-import { saveOfflineComplaint } from '@/utils/offlineQueue'
+import { enqueueOfflineSubmission } from '@/utils/offlineSyncQueue'
+import { saveComplaintDraft, getSavedComplaintDrafts, removeOfflineDraftWithIdb } from '@/utils/idbOfflineDrafts'
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { useNavigate, Link } from 'react-router-dom'
+import { useNavigate, useSearchParams, Link } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   MapPin, Send, AlertTriangle, ExternalLink, ThumbsUp, Check,
-  Loader2, Clock, Camera, Trash2,
+  Loader2, Clock, Camera, Trash2, X, Save,
 } from 'lucide-react'
 import {
-  collection, doc, runTransaction, serverTimestamp, query, where, getDocs,
+  collection, doc, getDocFromServer, runTransaction, serverTimestamp, query, where, getDocs,
 } from 'firebase/firestore'
-import { db } from '@/firebase/services'
-import { endorseComplaint } from '@/firebase/endorseComplaint'
+import { db, ensureAppCheckToken } from '@/firebase/services'
+import { computeSlaDeadlineTimestamp, getSlaHoursForCategory } from '@/config/slaRules'
+import { assertReportCooldownElapsed, writeReportRateLimit } from '@/firebase/reportRateLimit'
+import { endorseComplaint, toggleUpvote } from '@/firebase/endorseComplaint'
 import { allocateComplaintId, getDisplayId } from '@/firebase/complaintId'
 import { addNotificationToBatch } from '@/firebase/notifications'
 import { addComplaintEventToBatch } from '@/firebase/complaintEvents'
+import { stageGlobalStatsCreate } from '@/firebase/globalStats'
 import {
   validateComplaintPhoto,
   uploadComplaintPhoto,
@@ -22,6 +26,8 @@ import {
   deleteComplaintEvidence,
 } from '@/firebase/storage'
 import VoiceRecorder from '@/components/citizen/VoiceRecorder'
+import { buildBilingualComplaintFields } from '@/utils/voiceTranslation'
+import { translateComplaint } from '@/firebase/translation'
 import { AITriageCard } from '@/components/citizen/AITriageCard'
 import { analyzeComplaintPhoto } from '@/utils/aiTriage'
 import {
@@ -38,11 +44,17 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
-import { DepartmentCrest, CategoryAvatar } from '@/components/common/DepartmentCrest'
+import { CategoryAvatar } from '@/components/common/DepartmentCrest'
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select'
-import { findNearbyComplaints, parseCoordinates, findWardForCoordinates } from '@/utils/geo'
+import {
+  parseCoordinates,
+  findWardForCoordinates,
+  queryNearbyActiveIssues,
+  encodeGeohash,
+  getGeohashPrefixes,
+} from '@/utils/geo'
 import { ComplaintLocationMap } from '@/components/common/ComplaintLocationMap'
 import { sanitizeText, sanitizeMarkdown } from '@/utils/sanitize'
 import toast from 'react-hot-toast'
@@ -121,10 +133,15 @@ export function ReportPage() {
   const { user } = useAuth()
   const { t } = useLanguage()
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const requestedDraftId = searchParams.get("draft")
+  const [editingDraftId, setEditingDraftId] = useState(null)
+  const [savingDraft, setSavingDraft] = useState(false)
 
   const [category, setCategory] = useState('')
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
+  const [sourceLanguage, setSourceLanguage] = useState('auto')
   const [address, setAddress] = useState('')
   const [latitude, setLatitude] = useState('')
   const [longitude, setLongitude] = useState('')
@@ -168,6 +185,7 @@ export function ReportPage() {
 
   const [photoFile, setPhotoFile] = useState(null)
   const [photoPreview, setPhotoPreview] = useState(null)
+  const [photoUploadProgress, setPhotoUploadProgress] = useState(0)
   const [ocrRunning, setOcrRunning] = useState(false)
   const [ocrText, setOcrText] = useState('')
   const [ocrAttempted, setOcrAttempted] = useState(false)
@@ -184,8 +202,72 @@ export function ReportPage() {
   const [aiAutoPopulated, setAiAutoPopulated] = useState(false)
   const triageRequestId = useRef(0)
 
+  // Restore a saved draft when the citizen opens /report?draft=<localId>.
+  useEffect(() => {
+    if (!user?.uid || !requestedDraftId) return
+
+    let cancelled = false
+
+    const restoreDraft = async () => {
+      try {
+        const drafts = await getSavedComplaintDrafts(user.uid)
+        const draft = drafts.find((item) => item.localId === requestedDraftId)
+
+        if (!draft || cancelled) {
+          if (!cancelled) toast.error('Saved draft not found.')
+          return
+        }
+
+        setEditingDraftId(draft.localId)
+        setCategory(draft.category || '')
+        setTitle(draft.title || '')
+        setDescription(draft.description || '')
+        setSourceLanguage(draft.sourceLanguage || 'auto')
+        setAddress(draft.address || '')
+        setLatitude(draft.latitude == null ? '' : String(draft.latitude))
+        setLongitude(draft.longitude == null ? '' : String(draft.longitude))
+        setTriageSeverity(draft.triageSeverity || draft.severity || null)
+        setAiTriageResult(draft.aiTriageResult || null)
+
+        const storedPhoto = draft.photoBlob || draft.photoFile || null
+        if (storedPhoto) {
+          const restoredPhoto = storedPhoto instanceof File
+            ? storedPhoto
+            : new File([storedPhoto], draft.photoName || 'saved-evidence', {
+                type: draft.photoType || storedPhoto.type || 'image/jpeg',
+              })
+          setPhotoFile(restoredPhoto)
+          setPhotoPreview(URL.createObjectURL(restoredPhoto))
+        }
+
+        if (draft.voiceNote) {
+          setVoiceNote(draft.voiceNote)
+        } else if (draft.audioBlob) {
+          setVoiceNote({
+            blob: draft.audioBlob,
+            durationSeconds: draft.audioDuration || 0,
+            contentType: draft.audioMimeType || draft.audioBlob.type,
+            transcript: draft.audioTranscript || '',
+            speechLanguage: draft.speechLanguage || '',
+          })
+        }
+
+        toast.success('Saved draft restored.')
+      } catch (error) {
+        console.error('Unable to restore complaint draft:', error)
+        toast.error('Could not load the saved draft.')
+      }
+    }
+
+    void restoreDraft()
+    return () => {
+      cancelled = true
+    }
+  }, [user?.uid, requestedDraftId])
+
   const [checkingDuplicates, setCheckingDuplicates] = useState(false)
   const [nearbyDuplicates, setNearbyDuplicates] = useState([])
+  const [similarDrawerOpen, setSimilarDrawerOpen] = useState(false)
   const [hasAcknowledgedDuplicate, setHasAcknowledgedDuplicate] = useState(false)
   const [endorsingMap, setEndorsingMap] = useState({})
   const pendingEndorsements = useRef(new Set())
@@ -306,31 +388,17 @@ export function ReportPage() {
         setAiTriageResult(triage)
         setTriageSeverity(triage.severity || 'Medium')
 
-        let populated = false
-        setCategory((prevCat) => {
-          if (!prevCat && triage.category) {
-            populated = true
-            return triage.category
-          }
-          return prevCat
-        })
-        setTitle((prevTitle) => {
-          if (!prevTitle?.trim() && triage.suggestedTitle) {
-            populated = true
-            return triage.suggestedTitle
-          }
-          return prevTitle
-        })
-        setDescription((prevDesc) => {
-          if (!prevDesc?.trim() && triage.suggestedDescription) {
-            populated = true
-            return triage.suggestedDescription
-          }
-          return prevDesc
-        })
-        if (populated) {
-          setAiAutoPopulated(true)
-        }
+        // React may defer functional state updaters until after this callback,
+        // so side effects must not be recorded from inside those updater functions.
+        const willPopulate =
+          (!category && Boolean(triage.category)) ||
+          (!title?.trim() && Boolean(triage.suggestedTitle)) ||
+          (!description?.trim() && Boolean(triage.suggestedDescription))
+
+        setCategory((prevCat) => prevCat || triage.category || prevCat)
+        setTitle((prevTitle) => prevTitle?.trim() ? prevTitle : (triage.suggestedTitle || prevTitle))
+        setDescription((prevDesc) => prevDesc?.trim() ? prevDesc : (triage.suggestedDescription || prevDesc))
+        if (willPopulate) setAiAutoPopulated(true)
       })
       .catch((err) => {
         console.error('AI triage failed:', err)
@@ -395,8 +463,9 @@ export function ReportPage() {
 
   const checkDuplicates = useCallback(async (cat, lat, lng) => {
     const coords = parseCoordinates({ latitude: lat, longitude: lng })
-    if (!cat || !coords) {
+    if (!coords) {
       setNearbyDuplicates([])
+      setSimilarDrawerOpen(false)
       return []
     }
 
@@ -404,22 +473,27 @@ export function ReportPage() {
     setCheckingDuplicates(true)
 
     try {
-      const q = query(collection(db, 'issues'), where('category', '==', cat))
-      const snap = await getDocs(q)
+      const matches = await queryNearbyActiveIssues(db, coords, {
+        radiusMeters: 50,
+        category: cat || null,
+        firestoreOps: { collection, query, where, getDocs },
+      })
 
       if (currentRequestId !== lastCheckRequestId.current) return []
 
-      const activeComplaints = []
-      snap.forEach((docSnap) => {
-        const data = docSnap.data()
-        if (data.status !== 'Resolved') {
-          activeComplaints.push({ id: docSnap.id, ...data })
+      // Prioritize matching category first, then nearest distance
+      const sortedMatches = [...matches].sort((a, b) => {
+        if (cat) {
+          const aSame = a.category === cat ? 0 : 1
+          const bSame = b.category === cat ? 0 : 1
+          if (aSame !== bSame) return aSame - bSame
         }
+        return (a.distanceMeters ?? 0) - (b.distanceMeters ?? 0)
       })
 
-      const matches = findNearbyComplaints(coords, activeComplaints, 50)
-      setNearbyDuplicates(matches)
-      return matches
+      setNearbyDuplicates(sortedMatches)
+      setSimilarDrawerOpen(sortedMatches.length > 0)
+      return sortedMatches
     } catch (err) {
       console.error('Duplicate complaint check failed:', err)
       return []
@@ -444,8 +518,13 @@ export function ReportPage() {
       return
     }
 
-    const hasEndorsed = complaint.endorsedBy?.includes(user.uid)
-    if (hasEndorsed) {
+    const hasUpvoted = Boolean(
+      complaint.userUpvoted ||
+      complaint.userEndorsed ||
+      complaint.upvoterUids?.includes(user.uid) ||
+      complaint.endorsedBy?.includes(user.uid)
+    )
+    if (hasUpvoted) {
       toast.info(t('alreadyEndorsed'))
       return
     }
@@ -454,26 +533,104 @@ export function ReportPage() {
     pendingEndorsements.current.add(complaint.id)
     setEndorsingMap((prev) => ({ ...prev, [complaint.id]: true }))
 
+    const prevSnapshot = nearbyDuplicates
+    // Optimistic UI update
+    setNearbyDuplicates((prev) =>
+      prev.map((c) => {
+        if (c.id !== complaint.id) return c
+        const prevUpvoters = Array.isArray(c.upvoterUids) ? c.upvoterUids : []
+        const prevEndorsers = Array.isArray(c.endorsedBy) ? c.endorsedBy : []
+        const nextUpvotesCount = (typeof c.upvotesCount === 'number' ? c.upvotesCount : prevUpvoters.length) + 1
+        const nextEndorseCount = (typeof c.endorsementCount === 'number' ? c.endorsementCount : prevEndorsers.length) + 1
+        return {
+          ...c,
+          userUpvoted: true,
+          userEndorsed: true,
+          upvotesCount: nextUpvotesCount,
+          upvoterUids: Array.from(new Set([...prevUpvoters, user.uid])),
+          endorsementCount: nextEndorseCount,
+          endorsedBy: Array.from(new Set([...prevEndorsers, user.uid])),
+        }
+      })
+    )
+
     try {
-      const result = await endorseComplaint(complaint.id, user.uid)
+      const [upvoteResult, endorseResult] = await Promise.all([
+        toggleUpvote(complaint.id, user.uid).catch(() => null),
+        endorseComplaint(complaint.id, user.uid).catch(() => null),
+      ])
+
+      if (!upvoteResult && !endorseResult) {
+        throw new Error('Support action failed')
+      }
+
       setNearbyDuplicates((prev) =>
         prev.map((c) => c.id === complaint.id
           ? {
               ...c,
-              endorsedBy: result.endorsedBy,
-              endorsementCount: result.endorsementCount,
+              userUpvoted: upvoteResult?.upvoted !== false,
+              userEndorsed: true,
+              ...(upvoteResult?.upvotesCount !== undefined ? { upvotesCount: upvoteResult.upvotesCount } : {}),
+              ...(upvoteResult?.upvoterUids !== undefined ? { upvoterUids: upvoteResult.upvoterUids } : {}),
+              endorsementCount: endorseResult?.endorsementCount ?? c.endorsementCount,
+              endorsedBy: Array.isArray(endorseResult?.endorsedBy)
+                ? endorseResult.endorsedBy
+                : Array.from(new Set([...(c.endorsedBy || []), user.uid])),
             }
           : c)
       )
 
-      if (result.added) toast.success(t('endorsementRecorded'))
-      else toast.info(t('alreadyEndorsed'))
+      if (endorseResult?.added === false) {
+        toast.info(t('alreadyEndorsed'))
+      } else {
+        toast.success(t('endorsementRecorded'))
+      }
     } catch (err) {
-      console.error('Failed to endorse complaint:', err)
+      console.error('Failed to support/endorse complaint:', err)
+      setNearbyDuplicates(prevSnapshot)
       toast.error(t('endorsementFailed'))
     } finally {
       pendingEndorsements.current.delete(complaint.id)
       setEndorsingMap((prev) => ({ ...prev, [complaint.id]: false }))
+    }
+  }
+
+  const handleSaveDraft = async () => {
+    if (!user?.uid || savingDraft || submitting) return
+
+    setSavingDraft(true)
+    try {
+      const saved = await saveComplaintDraft({
+        localId: editingDraftId,
+        userId: user.uid,
+        category,
+        title,
+        description,
+        sourceLanguage,
+        address,
+        latitude: latitude.trim() === '' ? null : Number(latitude),
+        longitude: longitude.trim() === '' ? null : Number(longitude),
+        photoFile: photoFile || null,
+        photoName: photoFile?.name || null,
+        photoType: photoFile?.type || null,
+        voiceNote: voiceNote || null,
+        aiTriageResult: aiTriageResult || null,
+        triageSeverity: triageSeverity || null,
+        severity: triageSeverity || null,
+      })
+
+      setEditingDraftId(saved.localId)
+      if (requestedDraftId !== saved.localId) {
+        navigate(`/report?draft=${encodeURIComponent(saved.localId)}`, {
+          replace: true,
+        })
+      }
+      toast.success('Complaint draft saved on this device.')
+    } catch (error) {
+      console.error('Unable to save complaint draft:', error)
+      toast.error('Could not save the draft. Please try again.')
+    } finally {
+      setSavingDraft(false)
     }
   }
 
@@ -492,7 +649,7 @@ export function ReportPage() {
 
     const cleanTitle = sanitizeText(title)
     const cleanDescription = sanitizeMarkdown(description)
-    const cleanAddress = sanitizeText(address)
+const cleanAddress = sanitizeText(address)
     const cleanCategory = sanitizeText(category)
 
     if (!cleanCategory || !cleanTitle || !cleanDescription || !cleanAddress) {
@@ -525,6 +682,7 @@ export function ReportPage() {
     }
 
     isSubmittingRef.current = true
+    setPhotoUploadProgress(0)
     setSubmitting(true)
 
     try {
@@ -539,9 +697,11 @@ export function ReportPage() {
           }
         }
 
-        await saveOfflineComplaint({
+        const queuedRecord = await enqueueOfflineSubmission({
           title: cleanTitle,
           description: cleanDescription,
+          originalTitle: cleanTitle,
+          originalDescription: cleanDescription,
           category: cleanCategory,
           address: cleanAddress,
           latitude: latitude ? parseFloat(latitude) : null,
@@ -567,17 +727,57 @@ export function ReportPage() {
           wardName: resolvedJurisdiction?.wardName || null,
           zoneName: resolvedJurisdiction?.zoneName || null,
           jurisdictionMeta: resolvedJurisdiction || null,
+          upvotesCount: 0,
+          upvoterUids: [],
+          mergedTicketIds: [],
         })
 
+        if (editingDraftId) await removeOfflineDraftWithIdb(editingDraftId)
+        setEditingDraftId(null)
         recordSubmissionTimestamp(user.uid, Date.now())
         setCooldownRemaining(COOLDOWN_SECONDS)
         isSubmittingRef.current = false
         setSubmitting(false)
 
-        toast.success(t('offlineComplaintSaved'))
-        navigate('/my-reports')
+        toast.success(
+          `Saved offline! Receipt ID: ${queuedRecord.localReceiptId}. Will auto-sync when online.`,
+          { duration: 6000 }
+        )
+        navigate('/my-reports', {
+          state: { offlineReceiptId: queuedRecord.localReceiptId },
+        })
         return
       }
+
+      // Attest the client before calling protected Cloud Functions.
+      await ensureAppCheckToken()
+
+      // Translation is optional; always preserve the original complaint.
+      let translationResult = {
+        status: 'unavailable',
+        translatedTitle: null,
+        translatedDescription: null,
+        detectedLanguage: sourceLanguage === 'auto' ? null : sourceLanguage,
+        translatedLanguage: 'en',
+        provider: null,
+      }
+
+      try {
+        translationResult = await translateComplaint({
+          title: cleanTitle,
+          description: cleanDescription,
+          sourceLanguage,
+          targetLanguage: 'en',
+        })
+      } catch (translationError) {
+        console.warn('Translation skipped; saving original complaint.', translationError)
+      }
+
+      const rateLimitRef = doc(db, 'reportRateLimits', user.uid)
+      const existingRateLimit = await getDocFromServer(rateLimitRef)
+      assertReportCooldownElapsed(
+        existingRateLimit.exists() ? existingRateLimit.data()?.lastSubmittedAt : null
+      )
 
       const issueRef = doc(collection(db, 'issues'))
       const attachmentId = issueRef.id
@@ -590,7 +790,7 @@ export function ReportPage() {
 
         if (photoFile) {
           uploadPromises.push(
-            uploadComplaintPhoto(photoFile, attachmentId).then((res) => {
+            uploadComplaintPhoto(photoFile, attachmentId, undefined, setPhotoUploadProgress).then((res) => {
               if (res) {
                 photoUpload = res
                 if (res.path) uploadedArtifacts.push(res.path)
@@ -633,24 +833,51 @@ export function ReportPage() {
             filename: audioUpload.filename,
             durationSeconds: audioUpload.durationSeconds,
             contentType: audioUpload.contentType,
+            ...(voiceNote?.transcript ? { transcript: voiceNote.transcript } : {}),
+            ...(voiceNote?.speechLanguage ? { speechLanguage: voiceNote.speechLanguage } : {}),
           }
         : null
 
       let complaintId = null
       try {
         await runTransaction(db, async (transaction) => {
+          // Re-check inside the transaction; rules serialize competing submissions.
+          const currentRateLimit = await transaction.get(rateLimitRef)
+          assertReportCooldownElapsed(
+            currentRateLimit.exists() ? currentRateLimit.data()?.lastSubmittedAt : null
+          )
           complaintId = await allocateComplaintId(transaction)
+          writeReportRateLimit(transaction, rateLimitRef)
+
+          const parsedCoords = parseCoordinates({
+            latitude: latitude ? parseFloat(latitude) : null,
+            longitude: longitude ? parseFloat(longitude) : null,
+          })
+          const geohash = parsedCoords ? encodeGeohash(parsedCoords.lat, parsedCoords.lng, 7) : null
+          const geohashPrefixes = geohash ? getGeohashPrefixes(geohash, 4) : []
 
           const issuePayload = {
             complaintId,
             title: cleanTitle,
             description: cleanDescription,
+            originalTitle: cleanTitle,
+            originalDescription: cleanDescription,
+            sourceLanguage,
+            detectedLanguage: translationResult.detectedLanguage || (sourceLanguage === 'auto' ? null : sourceLanguage),
+            translatedTitle: translationResult.status === 'translated' ? translationResult.translatedTitle : null,
+            translatedDescription: translationResult.status === 'translated' ? translationResult.translatedDescription : null,
+            translatedLanguage: translationResult.translatedLanguage || 'en',
+            translationStatus: translationResult.status || 'unavailable',
+            translationProvider: translationResult.provider || null,
             category: cleanCategory,
             address: cleanAddress,
-            latitude: latitude ? parseFloat(latitude) : null,
-            longitude: longitude ? parseFloat(longitude) : null,
+            latitude: parsedCoords ? parsedCoords.lat : null,
+            longitude: parsedCoords ? parsedCoords.lng : null,
+            ...(geohash ? { geohash, geohashPrefixes } : {}),
             status: 'Pending',
-            department: aiTriageResult?.department || '',
+            // AI department recommendations are advisory only. Department is
+            // assigned later by the administrative workflow.
+            department: '',
             severity: triageSeverity || 'Medium',
             priority: triageSeverity || 'Medium',
             aiTriage: aiTriageResult ? {
@@ -668,6 +895,12 @@ export function ReportPage() {
             audioNote,
             endorsedBy: [],
             endorsementCount: 0,
+            upvotesCount: 0,
+            upvoterUids: [],
+            mergedTicketIds: [],
+            slaDeadline: computeSlaDeadlineTimestamp(cleanCategory, '', new Date()),
+            slaTargetHours: getSlaHoursForCategory(cleanCategory),
+            isEscalated: false,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           }
@@ -680,6 +913,7 @@ export function ReportPage() {
           }
 
           transaction.set(issueRef, issuePayload)
+          stageGlobalStatsCreate(transaction, issuePayload, db)
 
           addComplaintEventToBatch(transaction, issueRef.id, {
             actorUid: user.uid,
@@ -705,6 +939,8 @@ export function ReportPage() {
         throw commitError
       }
 
+      if (editingDraftId) await removeOfflineDraftWithIdb(editingDraftId)
+      setEditingDraftId(null)
       recordSubmissionTimestamp(user?.uid, Date.now())
       setCooldownRemaining(COOLDOWN_SECONDS)
       isSubmittingRef.current = false
@@ -756,6 +992,7 @@ export function ReportPage() {
                 <Label htmlFor="title">{t('complaintTitle')} *</Label>
                 <Input
                   id="title"
+                  ref={titleInputRef}
                   placeholder={t('complaintTitlePlaceholder')}
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
@@ -763,7 +1000,7 @@ export function ReportPage() {
               </div>
 
               <div className="space-y-2">
-                <Label>{t('category')} *</Label>
+                <Label htmlFor="complaint-category">{t('category')} *</Label>
                 <Select
                   value={category}
                   onValueChange={(val) => {
@@ -771,7 +1008,7 @@ export function ReportPage() {
                     setHasAcknowledgedDuplicate(false)
                   }}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger id="complaint-category" aria-required="true">
                     <SelectValue placeholder={t('selectCategory')} />
                   </SelectTrigger>
                   <SelectContent>
@@ -789,7 +1026,27 @@ export function ReportPage() {
 
               <div className="space-y-2">
                 <Label htmlFor="description">{t('description')} *</Label>
-                <textarea
+                <div className="mb-4">
+  <label htmlFor="complaint-source-language" className="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-200">
+    Complaint language
+  </label>
+  <select
+    id="complaint-source-language"
+    value={sourceLanguage}
+    onChange={(event) => setSourceLanguage(event.target.value)}
+    className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-white"
+  >
+    <option value="auto">Auto-detect</option>
+    <option value="en">English</option>
+    <option value="hi">Hindi</option>
+    <option value="mr">Marathi</option>
+    <option value="ta">Tamil</option>
+    <option value="te">Telugu</option>
+    <option value="bn">Bengali</option>
+    <option value="es">Spanish</option>
+  </select>
+</div>
+<textarea
                   id="description"
                   rows={4}
                   className="flex w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500 disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100 dark:placeholder:text-gray-500 resize-none"
@@ -802,7 +1059,21 @@ export function ReportPage() {
               <div className="space-y-2">
                 <Label>{t('voiceNoteOptional')}</Label>
                 <VoiceRecorder
-                  onRecordingComplete={setVoiceNote}
+                  onRecordingComplete={(recorded) => {
+                    setVoiceNote(recorded)
+                    if (recorded?.transcript) {
+                      const bilingual = buildBilingualComplaintFields({
+                        transcript: recorded.transcript,
+                        speechLanguage: recorded.speechLanguage,
+                      })
+                      if (!title.trim() && bilingual.title) {
+                        setTitle(bilingual.title)
+                      }
+                      if (!description.trim() && bilingual.description) {
+                        setDescription(bilingual.description)
+                      }
+                    }
+                  }}
                   disabled={submitting}
                 />
                 <p className="text-xs text-muted-foreground">
@@ -857,6 +1128,27 @@ export function ReportPage() {
                             ? `${(photoFile.size / (1024 * 1024)).toFixed(2)} MB`
                             : ''}
                         </p>
+                        {submitting && (
+                          <div className="mt-2 w-full" role="status" aria-live="polite">
+                            <div className="flex justify-between text-xs text-gray-500 dark:text-gray-400">
+                              <span>Uploading evidence</span>
+                              <span>{photoUploadProgress}%</span>
+                            </div>
+                            <div
+                              className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700"
+                              role="progressbar"
+                              aria-label="Photo upload progress"
+                              aria-valuemin={0}
+                              aria-valuemax={100}
+                              aria-valuenow={photoUploadProgress}
+                            >
+                              <div
+                                className="h-full rounded-full bg-primary-600 transition-all"
+                                style={{ width: `${photoUploadProgress}%` }}
+                              />
+                            </div>
+                          </div>
+                        )}
                       </div>
                     </div>
                     <Button
@@ -1143,39 +1435,137 @@ export function ReportPage() {
                     transition={{ duration: 0.3 }}
                     className="overflow-hidden"
                   >
-                    <div className="rounded-xl border border-amber-300 bg-amber-50/80 p-5 dark:border-amber-900/50 dark:bg-amber-950/30 shadow-sm space-y-4">
+                    <div
+                      data-testid="similar-issues-prompt"
+                      className="rounded-xl border border-amber-300 bg-amber-50/80 p-4 dark:border-amber-900/50 dark:bg-amber-950/30 shadow-sm flex flex-wrap items-center justify-between gap-3"
+                    >
                       <div className="flex items-start gap-3">
                         <AlertTriangle className="h-5 w-5 text-amber-600 dark:text-amber-400 mt-0.5 shrink-0" />
-                        <div className="flex-1">
+                        <div>
                           <h4 className="text-sm font-semibold text-amber-900 dark:text-amber-200">
-                            {t('similarIssueNearby')}
+                            {t('similarIssueNearby') || 'Similar Issues Found Nearby'}
                           </h4>
-                          <p className="text-xs text-amber-800/80 dark:text-amber-300/80 mt-1">
+                          <p className="text-xs text-amber-800/80 dark:text-amber-300/80 mt-0.5">
                             {t('duplicateComplaintsFound')
                               .replace('{count}', nearbyDuplicates.length)
                               .replace('{category}', t(categoryTranslationKeys[category] || 'categoryOther'))}
                           </p>
                         </div>
                       </div>
+                      <div className="flex items-center gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="default"
+                          className="h-8 text-xs"
+                          onClick={() => setSimilarDrawerOpen(true)}
+                        >
+                          Review {nearbyDuplicates.length} Similar Issue{nearbyDuplicates.length === 1 ? '' : 's'}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="h-8 text-xs text-amber-900 dark:text-amber-200 underline"
+                          onClick={() => setHasAcknowledgedDuplicate(true)}
+                        >
+                          {hasAcknowledgedDuplicate
+                            ? t('confirmedProceed')
+                            : t('proceedWithNewComplaint')}
+                        </Button>
+                      </div>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
 
-                      <div className="space-y-3">
+              {/* Responsive "Similar Issues Found" Slide-Over / Bottom-Sheet Drawer */}
+              <AnimatePresence>
+                {similarDrawerOpen && nearbyDuplicates.length > 0 && (
+                  <motion.div
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    className="fixed inset-0 z-50 flex items-end sm:items-stretch sm:justify-end bg-black/50 backdrop-blur-xs"
+                    onClick={() => setSimilarDrawerOpen(false)}
+                  >
+                    <motion.aside
+                      role="dialog"
+                      aria-modal="true"
+                      aria-label="Similar Issues Found"
+                      data-testid="similar-issues-drawer"
+                      initial={{ y: '100%', x: 0 }}
+                      animate={{ y: 0, x: 0 }}
+                      exit={{ y: '100%', x: 0 }}
+                      transition={{ type: 'spring', damping: 28, stiffness: 280 }}
+                      className="w-full sm:max-w-lg max-h-[85vh] sm:max-h-full bg-white dark:bg-gray-900 rounded-t-2xl sm:rounded-none sm:rounded-l-2xl shadow-2xl border-t sm:border-l border-amber-200 dark:border-amber-900/50 flex flex-col overflow-hidden"
+                      onClick={(ev) => ev.stopPropagation()}
+                    >
+                      <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-amber-200/80 dark:border-gray-800 bg-amber-50/90 dark:bg-amber-950/30">
+                        <div className="flex items-start gap-3">
+                          <AlertTriangle className="h-5 w-5 text-amber-600 dark:text-amber-400 mt-0.5 shrink-0" />
+                          <div>
+                            <h3 className="text-base font-semibold text-amber-950 dark:text-amber-100">
+                              {t('similarIssueNearby') || 'Similar Issues Found'} ({nearbyDuplicates.length})
+                            </h3>
+                            <p className="text-xs text-amber-800/85 dark:text-amber-300/85 mt-0.5">
+                              Active unresolved issues within 50m. Support an existing ticket instead of filing a duplicate.
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          aria-label="Close similar issues drawer"
+                          onClick={() => setSimilarDrawerOpen(false)}
+                          className="rounded-lg p-1.5 text-gray-500 hover:bg-amber-100 dark:text-gray-400 dark:hover:bg-gray-800"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+
+                      <div className="flex-1 overflow-y-auto p-4 space-y-3">
                         {nearbyDuplicates.map((match) => {
-                          const isEndorsed = Boolean(
-                            user && match.endorsedBy?.includes(user.uid)
+                          const isSupported = Boolean(
+                            match.userUpvoted ||
+                            match.userEndorsed ||
+                            (user && (match.upvoterUids?.includes(user.uid) || match.endorsedBy?.includes(user.uid)))
                           )
-                          const isEndorsing = Boolean(endorsingMap[match.id])
-                          const endorsementTotal =
-                            match.endorsementCount || match.endorsedBy?.length || 0
+                          const isSupporting = Boolean(endorsingMap[match.id])
+                          const supportTotal = Math.max(
+                            match.upvotesCount || 0,
+                            match.endorsementCount || 0,
+                            match.upvoterUids?.length || 0,
+                            match.endorsedBy?.length || 0
+                          )
+                          const thumbUrl =
+                            match.imageUrl ||
+                            match.photos?.[0]?.downloadUrl ||
+                            match.photos?.[0]?.url ||
+                            match.photoUrl ||
+                            null
 
                           return (
                             <div
                               key={match.id}
-                              className="rounded-lg border border-amber-200 bg-white p-3.5 shadow-sm dark:border-amber-900/40 dark:bg-gray-900/90"
+                              data-testid={`similar-issue-card-${match.id}`}
+                              className="rounded-xl border border-amber-200/90 bg-white p-3.5 shadow-sm dark:border-gray-800 dark:bg-gray-900/90"
                             >
-                              <div className="flex items-start justify-between gap-2">
-                                <div>
-                                  <div className="flex items-center gap-2 flex-wrap">
-                                    <span className="text-xs font-mono text-gray-500 dark:text-gray-400">
+                              <div className="flex items-start gap-3">
+                                <div className="h-16 w-16 shrink-0 rounded-lg overflow-hidden border border-gray-200 dark:border-gray-700 bg-gray-100 dark:bg-gray-800 flex items-center justify-center">
+                                  {thumbUrl ? (
+                                    <img
+                                      src={thumbUrl}
+                                      alt={match.title || 'Issue thumbnail'}
+                                      className="h-full w-full object-cover"
+                                    />
+                                  ) : (
+                                    <CategoryAvatar category={match.category || category} size="sm" />
+                                  )}
+                                </div>
+
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="text-[11px] font-mono text-gray-500 dark:text-gray-400">
                                       {getDisplayId(match)}
                                     </span>
                                     <Badge
@@ -1184,34 +1574,29 @@ export function ReportPage() {
                                     >
                                       {t(statusTranslationKeys[match.status] || 'statusPending')}
                                     </Badge>
-                                    <DepartmentCrest
-                                      department={match.department}
-                                      category={match.category || category}
-                                      size="xs"
-                                      variant="chip"
-                                    />
-                                    <span className="inline-flex items-center rounded-md bg-amber-100 dark:bg-amber-950/50 px-1.5 py-0.5 text-[11px] font-medium text-amber-800 dark:text-amber-300">
+                                    <Badge variant="outline" className="text-[10px] px-1.5 py-0">
+                                      {match.category || category || 'General'}
+                                    </Badge>
+                                    <span className="inline-flex items-center rounded-md bg-amber-100 dark:bg-amber-950/60 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
                                       {t('metersAway').replace('{distance}', match.distanceMeters)}
                                     </span>
                                   </div>
-                                  <h5 className="text-sm font-medium text-gray-900 dark:text-gray-100 mt-1">
+                                  <h5 className="text-sm font-semibold text-gray-900 dark:text-gray-100 mt-1 line-clamp-1">
                                     {match.title}
                                   </h5>
+                                  {match.description && (
+                                    <p className="text-xs text-gray-600 dark:text-gray-300 mt-1 line-clamp-2">
+                                      {match.description}
+                                    </p>
+                                  )}
+                                  {match.address && (
+                                    <div className="flex items-center gap-1 text-[11px] text-gray-500 dark:text-gray-400 mt-1.5">
+                                      <MapPin className="h-3 w-3 shrink-0" />
+                                      <span className="truncate">{match.address}</span>
+                                    </div>
+                                  )}
                                 </div>
                               </div>
-
-                              {match.description && (
-                                <p className="text-xs text-gray-600 dark:text-gray-300 mt-1.5 line-clamp-2">
-                                  {match.description}
-                                </p>
-                              )}
-
-                              {match.address && (
-                                <div className="flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400 mt-2">
-                                  <MapPin className="h-3 w-3 shrink-0" />
-                                  <span className="truncate">{match.address}</span>
-                                </div>
-                              )}
 
                               <div className="flex items-center gap-2 mt-3 pt-2.5 border-t border-gray-100 dark:border-gray-800 flex-wrap">
                                 <Button
@@ -1234,26 +1619,26 @@ export function ReportPage() {
                                 <Button
                                   type="button"
                                   size="sm"
-                                  variant={isEndorsed ? 'secondary' : 'default'}
-                                  disabled={isEndorsed || isEndorsing}
+                                  data-testid={`support-btn-${match.id}`}
+                                  variant={isSupported ? 'secondary' : 'default'}
+                                  disabled={isSupported || isSupporting}
                                   className="h-8 gap-1.5 text-xs"
                                   onClick={() => handleEndorse(match)}
                                 >
-                                  {isEndorsing ? (
+                                  {isSupporting ? (
                                     <>
                                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                      {t('endorsing')}
+                                      {t('endorsing') || 'Supporting...'}
                                     </>
-                                  ) : isEndorsed ? (
+                                  ) : isSupported ? (
                                     <>
                                       <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                                      {t('endorsedCount').replace('{count}', endorsementTotal)}
+                                      Supported ({supportTotal})
                                     </>
                                   ) : (
                                     <>
                                       <ThumbsUp className="h-3.5 w-3.5" />
-                                      {t('iAlsoFaceThis')}
-                                      {endorsementTotal > 0 ? ` (${endorsementTotal})` : ''}
+                                      Support / Me Too{supportTotal > 0 ? ` (${supportTotal})` : ''}
                                     </>
                                   )}
                                 </Button>
@@ -1263,21 +1648,26 @@ export function ReportPage() {
                         })}
                       </div>
 
-                      <div className="pt-2 border-t border-amber-200/80 dark:border-amber-900/60 flex items-center justify-between gap-3 text-xs text-amber-900 dark:text-amber-200">
-                        <span>{t('stillSubmitSeparateComplaint')}</span>
+                      <div className="px-5 py-3.5 border-t border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-900 flex items-center justify-between gap-3">
+                        <span className="text-xs text-gray-600 dark:text-gray-400">
+                          {t('stillSubmitSeparateComplaint')}
+                        </span>
                         <Button
                           type="button"
-                          variant="ghost"
+                          variant="outline"
                           size="sm"
-                          className="h-7 text-xs text-amber-900 hover:text-amber-950 dark:text-amber-300 dark:hover:text-amber-200 underline font-medium p-0"
-                          onClick={() => setHasAcknowledgedDuplicate(true)}
+                          className="h-8 text-xs font-medium"
+                          onClick={() => {
+                            setHasAcknowledgedDuplicate(true)
+                            setSimilarDrawerOpen(false)
+                          }}
                         >
                           {hasAcknowledgedDuplicate
                             ? t('confirmedProceed')
                             : t('proceedWithNewComplaint')}
                         </Button>
                       </div>
-                    </div>
+                    </motion.aside>
                   </motion.div>
                 )}
               </AnimatePresence>
@@ -1309,6 +1699,23 @@ export function ReportPage() {
                   </motion.div>
                 )}
               </AnimatePresence>
+
+              <div className="flex flex-col-reverse gap-2 sm:flex-row">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="flex-1 gap-2 h-11"
+                  onClick={handleSaveDraft}
+                  disabled={savingDraft || submitting}
+                >
+                  {savingDraft ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Save className="h-4 w-4" />
+                  )}
+                  {savingDraft ? 'Saving draft...' : editingDraftId ? 'Update Draft' : 'Save Draft'}
+                </Button>
+              </div>
 
               <motion.div whileTap={{ scale: 0.98 }}>
                 <Button

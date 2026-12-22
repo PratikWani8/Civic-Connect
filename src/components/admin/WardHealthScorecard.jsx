@@ -23,6 +23,7 @@ import {
   exportWardScorecardsCsv,
 } from '@/utils/wardHealthScorecard'
 import { getNormalizedWards } from '@/utils/wardBoundaries'
+import { forecastSlaBreachRisk, summarizeHotspotsAndBreachRisk } from '@/utils/hotspotForecasting'
 import { MapContainer, TileLayer, Polygon, Tooltip, Popup, Marker } from 'react-leaflet'
 import 'leaflet/dist/leaflet.css'
 import toast from 'react-hot-toast'
@@ -39,12 +40,18 @@ const DEFAULT_CATEGORIES = [
   'Other',
 ]
 
-export function WardHealthScorecard({ complaints = [] }) {
+export function WardHealthScorecard({
+  complaints = [],
+  loading = false,
+  error = null,
+  onRetry,
+}) {
   const [timeWindow, setTimeWindow] = useState('90') // default last 90 days
   const [category, setCategory] = useState('All')
   const [resolutionSpeed, setResolutionSpeed] = useState('all')
   const [selectedWardId, setSelectedWardId] = useState(null)
   const [exportingPdf, setExportingPdf] = useState(false)
+  const [highRiskOnly, setHighRiskOnly] = useState(false)
 
   const wards = useMemo(() => getNormalizedWards(), [])
 
@@ -66,6 +73,36 @@ export function WardHealthScorecard({ complaints = [] }) {
       resolutionSpeed,
     })
   }, [complaints, wards, timeWindow, category, resolutionSpeed])
+
+  const hotspotAnalytics = useMemo(() => {
+    const complaintsInScope = Array.isArray(filteredComplaints) ? filteredComplaints : []
+    const summary = summarizeHotspotsAndBreachRisk(complaintsInScope)
+    const forecasts = complaintsInScope
+      .filter((complaint) => String(complaint?.status || '').toLowerCase() !== 'resolved')
+      .map((complaint) => ({
+        complaint,
+        forecast: forecastSlaBreachRisk(complaint),
+      }))
+    const highRiskIds = new Set(
+      forecasts
+        .filter(({ forecast }) => ['high', 'critical'].includes(forecast.riskLevel))
+        .map(({ complaint }) => complaint.id || complaint.complaintId)
+        .filter(Boolean)
+    )
+    const visibleClusters = highRiskOnly
+      ? summary.clusters.filter((cluster) =>
+          (cluster.complaintIds || []).some((id) => highRiskIds.has(id))
+        )
+      : summary.clusters
+
+    return {
+      ...summary,
+      forecasts,
+      highRiskIds,
+      visibleClusters,
+      highRiskComplaintCount: highRiskIds.size,
+    }
+  }, [filteredComplaints, highRiskOnly])
 
   const handleExportCsv = () => {
     try {
@@ -99,9 +136,77 @@ export function WardHealthScorecard({ complaints = [] }) {
     setTimeWindow('all')
     setCategory('All')
     setResolutionSpeed('all')
+    setHighRiskOnly(false)
   }
 
   const mapCenter = [28.6139, 77.209]
+
+  if (loading) {
+    return (
+      <div
+        data-testid="ward-scorecard-skeleton"
+        role="status"
+        aria-label="Loading ward health scorecard"
+        className="space-y-6 animate-pulse"
+      >
+        <Card>
+          <CardContent className="p-4 sm:p-5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="h-10 rounded-lg bg-stone-200 dark:bg-stone-800" />
+              <div className="h-10 rounded-lg bg-stone-200 dark:bg-stone-800" />
+              <div className="h-10 rounded-lg bg-stone-200 dark:bg-stone-800" />
+            </div>
+          </CardContent>
+        </Card>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {[0, 1, 2, 3].map((idx) => (
+            <Card key={idx}>
+              <CardContent className="p-5 space-y-3">
+                <div className="h-4 w-24 rounded bg-stone-200 dark:bg-stone-800" />
+                <div className="h-8 w-16 rounded bg-stone-200 dark:bg-stone-800" />
+                <div className="h-3 w-32 rounded bg-stone-200 dark:bg-stone-800" />
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      </div>
+    )
+  }
+
+  if (error) {
+    const errorMessage =
+      typeof error === 'string'
+        ? error
+        : error?.message || 'Unable to load ward health scorecard data.'
+
+    return (
+      <Card
+        data-testid="ward-scorecard-error"
+        role="alert"
+        className="border-red-200 dark:border-red-900/60"
+      >
+        <CardContent className="p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="h-5 w-5 text-red-600 dark:text-red-400 shrink-0 mt-0.5" aria-hidden="true" />
+            <div>
+              <h3 className="text-sm font-semibold text-stone-900 dark:text-stone-100">
+                Failed to load Ward Health Scorecard
+              </h3>
+              <p className="text-sm text-stone-600 dark:text-stone-400 mt-1">
+                {errorMessage}
+              </p>
+            </div>
+          </div>
+          {typeof onRetry === 'function' && (
+            <Button type="button" variant="outline" size="sm" onClick={onRetry}>
+              <RotateCcw className="h-4 w-4 mr-1.5" aria-hidden="true" />
+              Retry
+            </Button>
+          )}
+        </CardContent>
+      </Card>
+    )
+  }
 
   return (
     <div className="space-y-6">
@@ -112,11 +217,16 @@ export function WardHealthScorecard({ complaints = [] }) {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 flex-1">
               {/* Time Window Filter */}
               <div>
-                <label className="text-xs font-semibold text-gray-700 dark:text-gray-300 block mb-1">
+                <label
+                  htmlFor="filter-time-window"
+                  className="text-xs font-semibold text-gray-700 dark:text-gray-300 block mb-1"
+                >
                   Time Window
                 </label>
                 <select
+                  id="filter-time-window"
                   data-testid="filter-time-window"
+                  aria-label="Filter by time window"
                   value={timeWindow}
                   onChange={(e) => setTimeWindow(e.target.value)}
                   className="flex h-9 w-full rounded-lg border border-gray-300 bg-white px-3 py-1 text-xs focus:border-primary-500 focus:outline-none dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
@@ -130,11 +240,16 @@ export function WardHealthScorecard({ complaints = [] }) {
 
               {/* Category Filter */}
               <div>
-                <label className="text-xs font-semibold text-gray-700 dark:text-gray-300 block mb-1">
+                <label
+                  htmlFor="filter-category"
+                  className="text-xs font-semibold text-gray-700 dark:text-gray-300 block mb-1"
+                >
                   Infrastructure Category
                 </label>
                 <select
+                  id="filter-category"
                   data-testid="filter-category"
+                  aria-label="Filter by category"
                   value={category}
                   onChange={(e) => setCategory(e.target.value)}
                   className="flex h-9 w-full rounded-lg border border-gray-300 bg-white px-3 py-1 text-xs focus:border-primary-500 focus:outline-none dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
@@ -149,11 +264,16 @@ export function WardHealthScorecard({ complaints = [] }) {
 
               {/* Resolution Speed Filter */}
               <div>
-                <label className="text-xs font-semibold text-gray-700 dark:text-gray-300 block mb-1">
+                <label
+                  htmlFor="filter-resolution-speed"
+                  className="text-xs font-semibold text-gray-700 dark:text-gray-300 block mb-1"
+                >
                   Resolution Speed
                 </label>
                 <select
+                  id="filter-resolution-speed"
                   data-testid="filter-resolution-speed"
+                  aria-label="Filter by resolution speed"
                   value={resolutionSpeed}
                   onChange={(e) => setResolutionSpeed(e.target.value)}
                   className="flex h-9 w-full rounded-lg border border-gray-300 bg-white px-3 py-1 text-xs focus:border-primary-500 focus:outline-none dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
@@ -173,6 +293,8 @@ export function WardHealthScorecard({ complaints = [] }) {
                   type="button"
                   variant="ghost"
                   size="sm"
+                  data-testid="filter-reset-btn"
+                  aria-label="Reset analytics filters"
                   onClick={handleResetFilters}
                   className="h-9 text-xs gap-1 text-gray-600 dark:text-gray-400"
                 >
@@ -312,6 +434,25 @@ export function WardHealthScorecard({ complaints = [] }) {
                 Density clustering and color-coded ward infrastructure grades (Green: Grade A, Blue: Grade B, Amber: Grade C, Red: Grade D)
               </CardDescription>
             </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="rounded-md border px-2 py-1" data-testid="hotspot-count">
+                {hotspotAnalytics.hotspotCount} hotspots
+              </span>
+              <span className="rounded-md border px-2 py-1" data-testid="high-breach-risk-count">
+                {hotspotAnalytics.highRiskComplaintCount} high-risk complaints
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant={highRiskOnly ? 'default' : 'outline'}
+                data-testid="high-breach-risk-filter"
+                aria-pressed={highRiskOnly}
+                onClick={() => setHighRiskOnly((current) => !current)}
+              >
+                <AlertTriangle className="h-3.5 w-3.5" />
+                {highRiskOnly ? 'Show all hotspots' : 'High breach risk'}
+              </Button>
+            </div>
             <div className="flex items-center gap-2 text-xs">
               <span className="inline-flex items-center gap-1">
                 <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" /> Grade A (&ge;85)
@@ -343,6 +484,31 @@ export function WardHealthScorecard({ complaints = [] }) {
                 attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
                 url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
               />
+
+              {hotspotAnalytics.visibleClusters.map((cluster) => (
+                <Marker
+                  key={cluster.id}
+                  position={[cluster.centroid.lat, cluster.centroid.lng]}
+                  data-testid="hotspot-marker"
+                >
+                  <Popup>
+                    <div className="min-w-48 space-y-1.5 text-xs">
+                      <p className="font-semibold text-gray-900">Complaint hotspot</p>
+                      <p>{cluster.count} nearby complaints · {cluster.radiusMeters}m radius</p>
+                      <p>Dominant category: {cluster.dominantCategory}</p>
+                      <p>High-risk complaints: {(cluster.complaintIds || []).filter((id) => hotspotAnalytics.highRiskIds.has(id)).length}</p>
+                      {cluster.complaintIds?.length > 0 && (
+                        <details>
+                          <summary className="cursor-pointer font-medium">View complaint IDs</summary>
+                          <ul className="mt-1 list-disc pl-4">
+                            {cluster.complaintIds.map((id) => <li key={id}>{id}</li>)}
+                          </ul>
+                        </details>
+                      )}
+                    </div>
+                  </Popup>
+                </Marker>
+              ))}
 
               {wardScorecards.map((w) => {
                 const isSelected = selectedWardId === w.wardId

@@ -4,7 +4,7 @@ import { auth, db, storage } from './services'
 import { validateComplaintAudio, validateComplaintPhoto } from './storage'
 import { sanitizeMarkdown } from '@/utils/sanitize'
 
-export const FEEDBACK_TAGS = ['Quick response', 'Courteous staff', 'Clean finish']
+export const FEEDBACK_TAGS = ['Prompt', 'Clean Work', 'Delayed', 'Incomplete']
 const MAX_VOICE_SIZE_BYTES = 5 * 1024 * 1024
 
 export function assertFeedbackEligible(issue, uid) {
@@ -16,7 +16,7 @@ export function assertFeedbackEligible(issue, uid) {
 export async function submitResolutionFeedback(id, { rating, tags, comment, photo, voice }) {
   const uid = auth.currentUser?.uid
   if (!uid) throw new Error('Sign in to leave feedback.')
-  if (!Number.isInteger(rating) || rating < 1 || rating > 5) throw new Error('Choose a reaction.')
+  if (![1, 3, 5].includes(rating)) throw new Error('Choose a satisfaction rating.')
   if (!Array.isArray(tags) || tags.some((tag) => !FEEDBACK_TAGS.includes(tag)) ||
       new Set(tags).size !== tags.length) throw new Error('Choose valid feedback tags.')
   if (typeof comment !== 'string' || comment.length > 1000) throw new Error('Keep your comment within 1,000 characters.')
@@ -24,7 +24,11 @@ export async function submitResolutionFeedback(id, { rating, tags, comment, phot
   if (voice?.blob?.size > MAX_VOICE_SIZE_BYTES) {
     throw new Error('Voice notes must be 5 MiB or smaller. Try recording a shorter note.')
   }
-  if (globalThis.navigator?.onLine === false) throw new Error('You’re offline. Reconnect and try again.')
+  if (globalThis.navigator?.onLine === false) {
+    const error = new Error('You’re offline. Reconnect and try again.')
+    error.code = 'unavailable'
+    throw error
+  }
 
   const issueRef = doc(db, 'issues', id)
   let attachment = null

@@ -201,4 +201,44 @@ describe('Citizen Complaint Verification & Dispute UI (#253)', () => {
       expect.objectContaining({ rating: 5 })
     )
   })
+  it('shows the satisfaction survey for the resolved complaint owner only', async () => {
+    mockComplaintData.status = 'Resolved'
+    mockComplaintData.resolvedAt = { toDate: () => new Date() }
+
+    await act(async () => {
+      root.render(<ComplaintDetailsPage />)
+    })
+
+    expect(container.querySelector('[data-testid="resolution-feedback-widget"]')).toBeTruthy()
+    expect(container.textContent).toContain(
+      'Was this issue resolved satisfactorily by the municipal team?'
+    )
+  })
+
+  it('does not show the satisfaction survey for another citizen or an unresolved complaint', async () => {
+    mockComplaintData.status = 'Resolved'
+    mockComplaintData.reportedBy = 'citizen-2'
+
+    await act(async () => {
+      root.render(<ComplaintDetailsPage />)
+    })
+
+    expect(container.querySelector('[data-testid="resolution-feedback-widget"]')).toBeNull()
+
+    act(() => {
+      root.unmount()
+    })
+    container.innerHTML = ''
+    root = createRoot(container)
+
+    mockComplaintData.status = 'In Progress'
+    mockComplaintData.reportedBy = 'citizen-1'
+
+    await act(async () => {
+      root.render(<ComplaintDetailsPage />)
+    })
+
+    expect(container.querySelector('[data-testid="resolution-feedback-widget"]')).toBeNull()
+  })
+
 })

@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => {
 
   return {
     navigate: vi.fn(),
-    saveOfflineComplaint: vi.fn(async () => ({ localId: 'mock-offline-id' })),
+    enqueueOfflineSubmission: vi.fn(async () => ({ localReceiptId: 'mock-offline-id' })),
     runTransaction: vi.fn(),
     allocateComplaintId: vi.fn(async () => 'CMP-2026-1234'),
     addComplaintEventToBatch: vi.fn(),
@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => {
 
 vi.mock('react-router-dom', () => ({
   useNavigate: () => mocks.navigate,
+  useSearchParams: () => [new URLSearchParams()],
   Link: ({ children, to }) => <a href={to}>{children}</a>,
 }))
 
@@ -33,8 +34,29 @@ vi.mock('@/hooks/useAuth', () => ({
 
 vi.mock('react-hot-toast', () => ({ default: mocks.toast }))
 
-vi.mock('@/utils/offlineQueue', () => ({
-  saveOfflineComplaint: mocks.saveOfflineComplaint,
+vi.mock('@/utils/offlineSyncQueue', () => ({
+  enqueueOfflineSubmission: mocks.enqueueOfflineSubmission,
+}))
+
+vi.mock('@/utils/idbOfflineDrafts', () => ({
+  saveComplaintDraft: vi.fn(async (payload) => ({ localId: payload.localId || 'test-draft-id' })),
+  getSavedComplaintDrafts: vi.fn(async () => []),
+  removeOfflineDraftWithIdb: vi.fn(async () => {}),
+  saveOfflineDraftWithIdb: mocks.enqueueOfflineSubmission,
+  listOfflineDraftsWithIdb: vi.fn(async () => []),
+  countOfflineDraftsWithIdb: vi.fn(async () => 0),
+  subscribeOfflineDraftChanges: vi.fn(() => () => {}),
+}))
+
+vi.mock('@/firebase/translation', () => ({
+  translateComplaint: vi.fn(async () => ({
+    status: 'unavailable',
+    translatedTitle: null,
+    translatedDescription: null,
+    detectedLanguage: null,
+    translatedLanguage: 'en',
+    provider: null,
+  })),
 }))
 
 vi.mock('@/components/common/ComplaintLocationMap', () => ({
@@ -73,6 +95,7 @@ vi.mock('@/components/common/ComplaintLocationMap', () => ({
 
 vi.mock('@/firebase/services', () => ({
   db: {},
+  ensureAppCheckToken: vi.fn(async () => null),
 }))
 
 vi.mock('firebase/firestore', () => ({
@@ -80,9 +103,12 @@ vi.mock('firebase/firestore', () => ({
   doc: vi.fn((_col, id) => ({ id: id || 'doc-id-123' })),
   runTransaction: mocks.runTransaction,
   serverTimestamp: () => ({ _type: 'serverTimestamp' }),
+  Timestamp: { fromDate: vi.fn((d) => ({ toDate: () => d })) },
+  increment: vi.fn((n) => n),
   query: vi.fn(),
   where: vi.fn(),
   getDocs: vi.fn(async () => ({ docs: [], forEach: vi.fn() })),
+  getDocFromServer: vi.fn(async () => ({ exists: () => false, data: () => ({}) })),
 }))
 
 vi.mock('@/firebase/complaintId', () => ({
@@ -251,6 +277,7 @@ describe('ReportPage Jurisdiction & Ward Detection Integration (Issue #251)', ()
   it('includes wardId, ward, and zoneName in submission payload when submitting online', async () => {
     let committedPayload = null
     const mockTx = {
+      get: vi.fn(async () => ({ exists: () => false, data: () => ({}) })),
       set: vi.fn((_ref, data) => {
         if (data && data.complaintId) {
           committedPayload = data
@@ -305,6 +332,8 @@ describe('ReportPage Jurisdiction & Ward Detection Integration (Issue #251)', ()
     const form = container.querySelector('form')
     await act(async () => {
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      await Promise.resolve()
+      await Promise.resolve()
     })
 
     expect(committedPayload).not.toBeNull()
@@ -362,10 +391,12 @@ describe('ReportPage Jurisdiction & Ward Detection Integration (Issue #251)', ()
     const form = container.querySelector('form')
     await act(async () => {
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      await Promise.resolve()
+      await Promise.resolve()
     })
 
-    expect(mocks.saveOfflineComplaint).toHaveBeenCalled()
-    const queuedData = mocks.saveOfflineComplaint.mock.calls[0][0]
+    expect(mocks.enqueueOfflineSubmission).toHaveBeenCalled()
+    const queuedData = mocks.enqueueOfflineSubmission.mock.calls[0][0]
     expect(queuedData.wardId).toBe('WARD-01')
     expect(queuedData.ward).toBe('WARD-01')
     expect(queuedData.zoneName).toBe('New Delhi Central Zone (Zone A)')
