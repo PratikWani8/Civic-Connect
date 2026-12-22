@@ -1,7 +1,11 @@
 
 import { useEffect, useRef, useState } from 'react'
-import { Mic, Square, RotateCcw, Play, Pause, Trash2 } from 'lucide-react'
+import { Mic, Square, RotateCcw, Play, Pause, Trash2, Languages } from 'lucide-react'
 import { useLanguage } from '@/contexts/LanguageContext'
+import {
+  SUPPORTED_SPEECH_LANGUAGES,
+  mapUiLanguageToSpeechLocale,
+} from '@/utils/voiceTranslation'
 
 const MAX_DURATION = 60
 const BAR_COUNT = 32
@@ -31,8 +35,8 @@ function getRecordedPreviewHeights(count = BAR_COUNT) {
   return heights
 }
 
-export default function VoiceRecorder({ onRecordingComplete, disabled = false }) {
-  const { t } = useLanguage()
+export default function VoiceRecorder({ onRecordingComplete, onTranscriptChange, disabled = false }) {
+  const { t, language } = useLanguage()
 
   const [status, setStatus] = useState('idle')
   const [seconds, setSeconds] = useState(0)
@@ -40,6 +44,13 @@ export default function VoiceRecorder({ onRecordingComplete, disabled = false })
   const [error, setError] = useState('')
   const [isPlaying, setIsPlaying] = useState(false)
   const [waveformMode, setWaveformMode] = useState('idle')
+  const [speechLanguage, setSpeechLanguage] = useState(() => mapUiLanguageToSpeechLocale(language))
+  const [transcript, setTranscript] = useState('')
+  const [interimTranscript, setInterimTranscript] = useState('')
+  const [speechSupported] = useState(() =>
+    typeof window !== 'undefined' &&
+    Boolean(window.SpeechRecognition || window.webkitSpeechRecognition)
+  )
 
   const recorderRef = useRef(null)
   const streamRef = useRef(null)
@@ -56,6 +67,8 @@ export default function VoiceRecorder({ onRecordingComplete, disabled = false })
   const animationFrameRef = useRef(null)
   const barRefs = useRef([])
   const recordedHeightsRef = useRef(getRecordedPreviewHeights(BAR_COUNT))
+  const recognitionRef = useRef(null)
+  const transcriptRef = useRef('')
 
   const cleanupWaveform = () => {
     if (animationFrameRef.current) {
@@ -189,6 +202,14 @@ export default function VoiceRecorder({ onRecordingComplete, disabled = false })
       if (audioUrlRef.current) {
         URL.revokeObjectURL(audioUrlRef.current)
       }
+
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.stop()
+        } catch {
+          // Safe ignore
+        }
+      }
     }
   }, [])
 
@@ -197,9 +218,65 @@ export default function VoiceRecorder({ onRecordingComplete, disabled = false })
     streamRef.current = null
   }
 
+  const stopSpeechRecognition = () => {
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.stop()
+      } catch {
+        // Safe ignore
+      }
+      recognitionRef.current = null
+    }
+    setInterimTranscript('')
+  }
+
+  const startSpeechRecognition = () => {
+    if (typeof window === 'undefined') return
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition
+    if (!SpeechRec) return
+
+    try {
+      const recognition = new SpeechRec()
+      recognition.lang = speechLanguage
+      recognition.continuous = true
+      recognition.interimResults = true
+
+      recognition.onresult = (event) => {
+        let finalChunk = ''
+        let interimChunk = ''
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const res = event.results[i]
+          const text = res?.[0]?.transcript || ''
+          if (res.isFinal) {
+            finalChunk += `${text} `
+          } else {
+            interimChunk += text
+          }
+        }
+        if (finalChunk) {
+          const nextFinal = `${transcriptRef.current} ${finalChunk}`.trim()
+          transcriptRef.current = nextFinal
+          setTranscript(nextFinal)
+          onTranscriptChange?.(nextFinal, speechLanguage)
+        }
+        setInterimTranscript(interimChunk)
+      }
+
+      recognition.onerror = () => {
+        // Non-fatal: audio recording still proceeds for server-side Gemini fallback
+      }
+
+      recognition.start()
+      recognitionRef.current = recognition
+    } catch {
+      // Safe ignore if browser blocks speech recognition
+    }
+  }
+
   const stopRecording = () => {
     clearInterval(timerRef.current)
     cleanupWaveform()
+    stopSpeechRecognition()
 
     if (recorderRef.current?.state === 'recording') {
       recorderRef.current.stop()
@@ -315,8 +392,15 @@ export default function VoiceRecorder({ onRecordingComplete, disabled = false })
           blob,
           durationSeconds: secondsRef.current,
           contentType: blob.type,
+          transcript: transcriptRef.current.trim(),
+          speechLanguage,
         })
       }
+
+      transcriptRef.current = ''
+      setTranscript('')
+      setInterimTranscript('')
+      startSpeechRecognition()
 
       recorder.start()
       setStatus('recording')
@@ -391,13 +475,32 @@ export default function VoiceRecorder({ onRecordingComplete, disabled = false })
 
   return (
     <div className="w-full rounded-xl border border-gray-200 bg-white p-4 shadow-xs dark:border-gray-800 dark:bg-gray-900 transition-colors">
-      <div className="mb-3 flex items-center justify-between">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-semibold text-gray-800 dark:text-gray-100">
           {t('voiceNote')}
         </h3>
-        <span className="text-sm text-gray-500 dark:text-gray-400">
-          {t('maximumSeconds')}
-        </span>
+        <div className="flex items-center gap-2">
+          <label className="inline-flex items-center gap-1.5 text-xs text-gray-600 dark:text-gray-300">
+            <Languages className="h-3.5 w-3.5 text-primary-600" />
+            <select
+              aria-label="Voice transcription language"
+              data-testid="voice-language-select"
+              value={speechLanguage}
+              disabled={status === 'recording' || disabled}
+              onChange={(e) => setSpeechLanguage(e.target.value)}
+              className="rounded-md border border-gray-300 bg-white px-2 py-1 text-xs dark:border-gray-700 dark:bg-gray-800"
+            >
+              {SUPPORTED_SPEECH_LANGUAGES.map((langOpt) => (
+                <option key={langOpt.code} value={langOpt.code}>
+                  {langOpt.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <span className="text-xs text-gray-500 dark:text-gray-400">
+            {t('maximumSeconds')}
+          </span>
+        </div>
       </div>
 
       <div className="mb-3 flex items-center justify-center gap-3">
@@ -514,6 +617,35 @@ export default function VoiceRecorder({ onRecordingComplete, disabled = false })
         <p role="alert" className="mt-3 text-center text-sm text-red-600 dark:text-red-400">
           {error}
         </p>
+      )}
+
+      {(transcript || interimTranscript || status === 'recording') && (
+        <div
+          data-testid="live-transcript-box"
+          className="mb-3 rounded-lg border border-blue-200 bg-blue-50/70 p-3 text-xs text-blue-950 dark:border-blue-900/50 dark:bg-blue-950/30 dark:text-blue-100"
+        >
+          <div className="flex items-center justify-between gap-2 mb-1 font-semibold">
+            <span>Live Voice-to-Text ({speechLanguage})</span>
+            {!speechSupported && (
+              <span className="text-[11px] font-normal text-amber-700 dark:text-amber-300">
+                Server AI will transcribe &amp; translate on upload
+              </span>
+            )}
+          </div>
+          <p className="whitespace-pre-wrap leading-relaxed">
+            {transcript}
+            {interimTranscript && (
+              <span className="italic text-blue-700 dark:text-blue-300">
+                {transcript ? ' ' : ''}{interimTranscript}
+              </span>
+            )}
+            {!transcript && !interimTranscript && (
+              <span className="text-gray-500 dark:text-gray-400">
+                {speechSupported ? 'Listening for speech...' : 'Recording audio for AI transcription...'}
+              </span>
+            )}
+          </p>
+        </div>
       )}
 
       <p className="mt-3 text-center text-xs text-gray-500 dark:text-gray-400">

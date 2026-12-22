@@ -265,3 +265,40 @@ These credentials are intended for local emulator testing only. Never use them i
 Press `Ctrl + C` in the terminal running the Firebase Emulator Suite.
 
 **Important:** Do not commit your local `.env` file, private credentials, or production service account keys.
+
+## Local Firebase Emulator Setup & Seeding
+
+You can run Civic-Connect locally against the Firebase Emulator Suite (Auth, Firestore, Storage, and Functions) without touching a live Firebase project.
+
+### 1. Prerequisites
+- Install the Firebase CLI globally or run it via `npx`:
+  ```bash
+  npm install -g firebase-tools
+  ```
+- Ensure Java (JDK 11+) is installed for the Firestore and Storage emulators.
+
+### 2. Start the Emulators
+From the repository root, start the emulator suite:
+```bash
+npx firebase-tools emulators:start
+```
+By default, the Emulator UI is available at `http://localhost:4000`.
+
+### 3. Configure Local Environment Variables
+In your `.env` file (copied from `.env.example`), enable emulator mode if supported by your local setup and point to the local emulator ports (Auth: `9099`, Firestore: `8080`, Functions: `5001`, Storage: `9199`).
+
+### 4. Seed & Persist Sample Data
+To export and re-import local emulator data across sessions:
+```bash
+# Export current emulator state
+npx firebase-tools emulators:export ./emulator-data
+
+# Start emulators with persisted seed data
+npx firebase-tools emulators:start --import=./emulator-data --export-on-exit
+```
+
+### 5. Troubleshooting Port Conflicts
+If a port is already in use (e.g., `8080` or `9099`), locate and stop the conflicting process:
+```bash
+lsof -i :8080
+```

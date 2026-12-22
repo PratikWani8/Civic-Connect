@@ -24,10 +24,14 @@ import {
   XCircle,
   Upload,
   MessageSquare,
+  Volume2,
+  VolumeX,
 } from 'lucide-react'
+import { speakResolutionUpdate, stopSpeechSynthesis } from '@/utils/voiceTranslation'
 import { doc, getDoc, collection, onSnapshot, serverTimestamp } from 'firebase/firestore'
 import { resolveCitizenComplaintDocumentId } from '@/firebase/complaintReferences'
 import { db } from '@/firebase/services'
+import { toggleUpvote, getUpvoteState } from '@/firebase/endorseComplaint'
 import { getDisplayId } from '@/firebase/complaintId'
 import { sortEvents, formatEventDate } from '@/firebase/complaintEvents'
 import {
@@ -37,7 +41,7 @@ import {
   DISPUTE_REASONS,
 } from '@/firebase/complaintLifecycle'
 import { uploadDisputePhoto, uploadDisputeAudio, deleteComplaintEvidence } from '@/firebase/storage'
-import { ResolutionFeedback } from '@/components/citizen/ResolutionFeedback'
+import { ResolutionFeedbackWidget } from '@/components/citizen/ResolutionFeedbackWidget'
 import VoiceRecorder from '@/components/citizen/VoiceRecorder'
 import { MilestoneCelebrationBanner } from '@/components/citizen/MilestoneCelebrationBanner'
 import { PrintableGrievanceReceipt } from '@/components/citizen/PrintableGrievanceReceipt'
@@ -48,6 +52,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { SlaBadge, SlaCountdown } from '@/components/common/SlaBadge'
+import { SupportUpvoteButton } from '@/components/common/ComplaintTicket'
 import { DepartmentCrest, CategoryAvatar } from '@/components/common/DepartmentCrest'
 import { getSlaTargetDate } from '@/utils/sla'
 import {
@@ -445,6 +450,8 @@ export function ComplaintDetailsPage() {
   const [disputeVoiceNote, setDisputeVoiceNote] = useState(null)
   const disputeFileInputRef = useRef(null)
   const [isChatDrawerOpen, setIsChatDrawerOpen] = useState(false)
+  const [upvoteState, setUpvoteState] = useState({ upvoted: false, upvotesCount: 0 })
+  const [upvoting, setUpvoting] = useState(false)
 
   useEffect(() => {
     if (!complaint?.reportedBy) return
@@ -467,6 +474,67 @@ export function ComplaintDetailsPage() {
       active = false
     }
   }, [complaint?.reportedBy, user?.uid, user?.name, user?.displayName, user?.email])
+
+  useEffect(() => {
+    if (!complaint?.id) return
+    const fallbackUpvoters = Array.isArray(complaint.upvoterUids)
+      ? complaint.upvoterUids
+      : (Array.isArray(complaint.upvotedBy) ? complaint.upvotedBy : [])
+    const fallbackCount =
+      typeof complaint.upvotesCount === 'number'
+        ? complaint.upvotesCount
+        : fallbackUpvoters.length
+
+    setUpvoteState({
+      upvoted: Boolean(user?.uid && fallbackUpvoters.includes(user.uid)),
+      upvotesCount: fallbackCount,
+    })
+
+    let active = true
+    getUpvoteState(complaint.id, user?.uid, { fallbackCount })
+      .then((state) => {
+        if (!active) return
+        setUpvoteState({
+          upvoted: state.upvoted || Boolean(user?.uid && fallbackUpvoters.includes(user.uid)),
+          upvotesCount: Math.max(state.upvotesCount, fallbackCount),
+        })
+      })
+      .catch(() => {})
+
+    return () => {
+      active = false
+    }
+  }, [complaint?.id, complaint?.upvotesCount, complaint?.upvoterUids, complaint?.upvotedBy, user?.uid])
+
+  const handleToggleSupport = async () => {
+    if (!user) {
+      toast.error('Please sign in to support this issue.')
+      return
+    }
+    if (!complaint?.id || upvoting) return
+
+    const prevState = upvoteState
+    const nextUpvoted = !prevState.upvoted
+    const nextCount = Math.max(0, prevState.upvotesCount + (nextUpvoted ? 1 : -1))
+
+    // Optimistic UI update
+    setUpvoteState({ upvoted: nextUpvoted, upvotesCount: nextCount })
+    setUpvoting(true)
+
+    try {
+      const result = await toggleUpvote(complaint.id, user.uid)
+      setUpvoteState({
+        upvoted: result.upvoted,
+        upvotesCount: result.upvotesCount !== undefined ? result.upvotesCount : nextCount,
+      })
+    } catch (err) {
+      console.error('Support toggle failed:', err)
+      setUpvoteState(prevState)
+      toast.error('Failed to update support status.')
+    } finally {
+      setUpvoting(false)
+    }
+  }
 
   const handlePrintReceipt = () => {
     if (typeof window !== 'undefined' && typeof window.print === 'function') {
@@ -669,6 +737,9 @@ export function ComplaintDetailsPage() {
         'Resolved',
         {
           status: 'Reopened',
+          isEscalated: true,
+          escalatedAt: serverTimestamp(),
+          escalationReason: 'Reopened after resolution',
           reopenReason: reason,
           reopenedAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -832,24 +903,13 @@ export function ComplaintDetailsPage() {
           <div className="lg:col-span-2 space-y-6">
             <MilestoneCelebrationBanner complaint={complaint} />
 
-            {complaint.status === 'Resolved' && complaint.reportedBy === user?.uid && !complaint.feedback && (
-              <div
-                data-testid="satisfaction-rating-prompt"
-                className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-xl border border-amber-200 bg-amber-50/80 dark:border-amber-900/50 dark:bg-amber-950/20 text-amber-900 dark:text-amber-200 shadow-xs"
-              >
-                <div className="flex items-center gap-3">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-500 text-white font-bold text-lg shadow-xs">
-                    ★
-                  </div>
-                  <div>
-                    <h4 className="text-sm font-semibold text-gray-900 dark:text-white">Rate Your Resolution</h4>
-                    <p className="text-xs text-gray-600 dark:text-gray-300">
-                      Please rate the municipal resolution (1–5 stars) and share quick feedback to help improve civic services.
-                    </p>
-                  </div>
-                </div>
-                <ResolutionFeedback key={id} issueId={id} title={complaint.title} feedback={complaint.feedback} />
-              </div>
+            {isOwner && complaint.status === 'Resolved' && (
+              <ResolutionFeedbackWidget
+                key={id}
+                issueId={id}
+                title={complaint.title}
+                feedback={complaint.feedback}
+              />
             )}
 
             <motion.div
@@ -869,23 +929,42 @@ export function ComplaintDetailsPage() {
                         <SlaBadge complaint={complaint} />
                       </div>
                       <h1 className="text-xl font-bold text-gray-900 dark:text-white mt-1">{complaint.title}</h1>
+                      {isOwner && complaint.completionOtp && complaint.status !== 'Resolved' && (
+                        <div
+                          data-testid="citizen-completion-otp-card"
+                          className="mt-3 rounded-lg border border-blue-200 bg-blue-50/80 p-3 text-xs dark:border-blue-900/50 dark:bg-blue-950/30 flex items-center justify-between gap-3"
+                        >
+                          <div>
+                            <p className="font-semibold text-blue-950 dark:text-blue-100">
+                              On-Site Verification OTP
+                            </p>
+                            <p className="text-blue-800/80 dark:text-blue-300/80 mt-0.5">
+                              Share this 4-digit OTP with the field technician only after work is completed.
+                            </p>
+                          </div>
+                          <span className="font-mono text-lg font-bold tracking-widest rounded-md bg-white dark:bg-gray-900 px-3 py-1.5 border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 shrink-0">
+                            {complaint.completionOtp}
+                          </span>
+                        </div>
+                      )}
                       {complaint.status === 'Merged - Duplicate' && (
                         <div className="mt-3 rounded-lg border border-purple-200 bg-purple-50 p-3 text-sm dark:border-purple-900/50 dark:bg-purple-900/20">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex items-center gap-2">
                               <GitMerge className="h-4 w-4 text-purple-600 dark:text-purple-400 shrink-0" />
                               <span className="font-medium text-purple-900 dark:text-purple-200">
-                                Consolidated with ticket: <span className="font-mono font-semibold">{complaint.mergedInto || 'CMP-XXXX-XXXX'}</span>
+                                Consolidated with ticket: <span className="font-mono font-semibold">{complaint.masterDisplayId || complaint.mergedInto || 'CMP-XXXX-XXXX'}</span>
                               </span>
                             </div>
-                            {(complaint.mergedIntoId || complaint.mergedInto) && (
+                            {(complaint.masterTicketId || complaint.mergedIntoId || complaint.mergedInto) && (
                               <Button
                                 variant="outline"
                                 size="sm"
+                                data-testid="view-master-ticket-btn"
                                 className="h-7 text-xs gap-1 border-purple-300 dark:border-purple-800 text-purple-700 dark:text-purple-300"
-                                onClick={() => navigate(`/complaints/${complaint.mergedIntoId || complaint.mergedInto}`)}
+                                onClick={() => navigate(`/complaints/${complaint.masterTicketId || complaint.mergedIntoId || complaint.mergedInto}`)}
                               >
-                                <ExternalLink className="h-3 w-3" /> View Consolidated Ticket
+                                <ExternalLink className="h-3 w-3" /> View Master Ticket
                               </Button>
                             )}
                           </div>
@@ -909,6 +988,12 @@ export function ComplaintDetailsPage() {
                       )}
                     </div>
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <SupportUpvoteButton
+                        upvoted={upvoteState.upvoted}
+                        count={upvoteState.upvotesCount}
+                        disabled={upvoting}
+                        onToggle={handleToggleSupport}
+                      />
                       {canVerifyOrDispute && (
                         <>
                           <Button
@@ -1243,17 +1328,7 @@ export function ComplaintDetailsPage() {
               </Card>
             </motion.div>
 
-            {complaint.status === 'Resolved' && complaint.reportedBy === user?.uid && (
-              <Card>
-                <CardHeader>
-                  <CardTitle>Resolution feedback</CardTitle>
-                  <CardDescription>Tell us how the work went.</CardDescription>
-                </CardHeader>
-                <CardContent>
-                  <ResolutionFeedback key={id} issueId={id} title={complaint.title} feedback={complaint.feedback} />
-                </CardContent>
-              </Card>
-            )}
+
           </div>
 
           <div className="space-y-6">

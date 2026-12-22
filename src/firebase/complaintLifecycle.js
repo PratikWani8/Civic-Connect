@@ -1,8 +1,9 @@
 import { doc, collection, runTransaction, serverTimestamp, Timestamp } from 'firebase/firestore'
 import { db } from './services'
 import { addNotificationToBatch } from './notifications'
-import { buildComplaintEvent } from './complaintEvents'
+import { buildComplaintEvent, stageChainedComplaintEvent } from './complaintEvents'
 import { evaluateCandidateOfficer, DEFAULT_MAX_CAPACITY } from './officerDispatch'
+import { stageGlobalStatsTransition } from './globalStats'
 import {
   DEFAULT_SLA_POLICY,
   DEFAULT_SLA_POLICY_VERSION,
@@ -13,6 +14,36 @@ import {
 
 const ACTIVE_STATUSES = Object.freeze(['Pending', 'In Progress', 'Reopened'])
 const TERMINAL_STATUSES = Object.freeze(['Resolved', 'Rejected', 'Merged - Duplicate'])
+
+function stageConsolidatedResolutionNotifications(transaction, firestoreDb, complaintId, complaint, actorUid) {
+  const subscriberUids = new Set([
+    ...(Array.isArray(complaint?.upvoterUids) ? complaint.upvoterUids : []),
+    ...(Array.isArray(complaint?.upvotedBy) ? complaint.upvotedBy : []),
+    ...(Array.isArray(complaint?.endorsedBy) ? complaint.endorsedBy : []),
+    ...(Array.isArray(complaint?.mergedReporters) ? complaint.mergedReporters : []),
+  ].filter((uid) => typeof uid === 'string' && uid.trim()))
+
+  if (complaint?.reportedBy) {
+    subscriberUids.delete(complaint.reportedBy)
+  }
+
+  const issueDisplayId = complaint?.complaintId || complaintId
+  for (const uid of subscriberUids) {
+    addNotificationToBatch(
+      transaction,
+      {
+        recipientUid: uid,
+        recipientRole: 'citizen',
+        senderUid: actorUid || 'system',
+        issueId: issueDisplayId,
+        type: 'consolidated_resolution_broadcast',
+        title: `Supported Issue Resolved (${issueDisplayId})`,
+        message: `"${complaint?.title || 'Civic Complaint'}" has been resolved with verification proof.`,
+      },
+      firestoreDb
+    )
+  }
+}
 
 /**
  * Commits a complaint status transition inside a Firestore transaction.
@@ -47,6 +78,7 @@ export function commitComplaintTransition(
     const isNowTerminal = TERMINAL_STATUSES.includes(nextStatus)
     const wasTerminal = TERMINAL_STATUSES.includes(complaint.status)
     const isNowActive = ACTIVE_STATUSES.includes(nextStatus)
+    const isReopenedAfterResolution = complaint.status === 'Resolved' && nextStatus === 'Reopened'
 
     const assignedOfficerId = complaint.assignedOfficerId || complaint.assignedWorker?.officerId
 
@@ -67,7 +99,37 @@ export function commitComplaintTransition(
 
     // 2. Transaction writes
     const notification = notificationFor(complaint)
-    transaction.update(ref, changes)
+    const eventData = eventFor
+      ? (typeof eventFor === 'function' ? eventFor(complaint) : eventFor)
+      : null
+
+    let chainUpdates = {}
+    if (eventData) {
+      const chained = await stageChainedComplaintEvent(
+        transaction,
+        db,
+        id,
+        complaint,
+        eventData
+      )
+      chainUpdates = {
+        auditEventCount: chained.auditEventCount,
+        auditChainHeadHash: chained.auditChainHeadHash,
+      }
+    }
+
+    transaction.update(ref, { ...changes, ...chainUpdates })
+    stageGlobalStatsTransition(
+      transaction,
+      {
+        prevStatus: complaint.status,
+        nextStatus,
+        category: complaint.category,
+        prevDepartment: complaint.department,
+        nextDepartment: changes.department || complaint.department,
+      },
+      db
+    )
 
     // Update officer workload atomically if applicable
     if (officerRef && officerData) {
@@ -88,12 +150,30 @@ export function commitComplaintTransition(
     }
 
     if (notification) addNotificationToBatch(transaction, notification)
-    if (eventFor) {
-      const eventData = typeof eventFor === 'function' ? eventFor(complaint) : eventFor
-      if (eventData) {
-        const eventRef = doc(collection(db, `issues/${id}/events`))
-        transaction.set(eventRef, buildComplaintEvent(eventData))
-      }
+    if (isReopenedAfterResolution) {
+      const displayId = complaint.complaintId || id
+      addNotificationToBatch(
+        transaction,
+        {
+          recipientRole: 'department_lead',
+          senderUid: changes.reopenedBy || 'system',
+          issueId: displayId,
+          type: 'sla_escalation',
+          priority: 'urgent',
+          title: `Escalated Reopened Ticket (${displayId})`,
+          message: `Resolved ticket "${complaint.title || displayId}" (${complaint.department || complaint.category || 'General'}) was reopened and auto-escalated to senior department leads.`,
+        },
+        db
+      )
+    }
+    if (nextStatus === 'Resolved' && complaint.status !== 'Resolved') {
+      stageConsolidatedResolutionNotifications(
+        transaction,
+        db,
+        id,
+        complaint,
+        changes.resolvedBy || changes.acceptedBy || complaint.assignedOfficerId
+      )
     }
   })
 }
@@ -210,13 +290,42 @@ export async function dispatchComplaintToOfficer(
       dispatchedBy: adminUser.uid,
     }
 
+    const remarks =
+      options.remarks ||
+      `Dispatched to officer ${officer.name || officerId} (Score: ${candidateEvaluation.score}/100)`
+
+    const chained = await stageChainedComplaintEvent(
+      transaction,
+      firestoreDb,
+      complaintId,
+      complaint,
+      {
+        actorUid: adminUser.uid,
+        action: 'Field worker designated', // Established schema compatible with firestore.rules
+        previousStatus: complaint.status,
+        newStatus: 'In Progress',
+        remarks,
+      },
+      {
+        eventType: 'OFFICER_DISPATCHED',
+        officerId,
+        officerName: officer.name || 'Field Officer',
+        dispatchScore: candidateEvaluation.score,
+        dispatchBreakdown: candidateEvaluation.breakdown,
+      }
+    )
+
     const complaintUpdates = {
       assignedWorker: updatedWorker,
       assignedOfficerId: officerId,
+      assignedOfficerUid: officer.uid || officerId,
+      workloadReleased: false,
       status: 'In Progress',
       updatedAt: dispatchTimestamp,
       dispatchScore: candidateEvaluation.score,
       dispatchBreakdown: candidateEvaluation.breakdown,
+      auditEventCount: chained.auditEventCount,
+      auditChainHeadHash: chained.auditChainHeadHash,
     }
 
     transaction.update(complaintRef, complaintUpdates)
@@ -239,29 +348,6 @@ export async function dispatchComplaintToOfficer(
         activeCount: newActive,
       })
     }
-
-    // Append audit event
-    const eventRef = doc(collection(firestoreDb, `issues/${complaintId}/events`))
-    const remarks =
-      options.remarks ||
-      `Dispatched to officer ${officer.name || officerId} (Score: ${candidateEvaluation.score}/100)`
-
-    const auditEventData = buildComplaintEvent({
-      actorUid: adminUser.uid,
-      action: 'Field worker designated', // Established schema compatible with firestore.rules
-      previousStatus: complaint.status,
-      newStatus: 'In Progress',
-      remarks,
-    })
-
-    // Add extended dispatch metadata
-    auditEventData.eventType = 'OFFICER_DISPATCHED'
-    auditEventData.officerId = officerId
-    auditEventData.officerName = officer.name || 'Field Officer'
-    auditEventData.dispatchScore = candidateEvaluation.score
-    auditEventData.dispatchBreakdown = candidateEvaluation.breakdown
-
-    transaction.set(eventRef, auditEventData)
 
     // Add citizen notification if reporter exists
     if (complaint.reportedBy) {
@@ -289,6 +375,7 @@ export async function dispatchComplaintToOfficer(
     }
   })
 }
+
 export const DISPUTE_REASONS = Object.freeze([
   'WORK_INCOMPLETE',
   'INCORRECT_LOCATION',
@@ -308,14 +395,26 @@ function decrementOfficerWorkloadIfNeeded(transaction, officerRef, officerData) 
   })
 }
 
+function incrementOfficerWorkloadIfNeeded(transaction, officerRef, officerData) {
+  if (!officerRef || !officerData) return
+  const currentActive = officerData.activeComplaints ?? officerData.activeCount ?? 0
+  const newActive = currentActive + 1
+  transaction.update(officerRef, {
+    activeComplaints: newActive,
+    activeCount: newActive,
+  })
+}
+
 export async function submitResolutionForVerification(
   complaintId,
   { resolutionNotes, resolutionProof } = {},
-  adminUser,
+  actorUser,
   options = {}
 ) {
-  if (!adminUser?.uid || adminUser.role !== 'admin') {
-    throw new Error('Only authorized municipal administrators may submit resolution proof')
+  const isAdminActor = actorUser?.role === 'admin'
+  const isOfficerActor = actorUser?.role === 'officer'
+  if (!actorUser?.uid || (!isAdminActor && !isOfficerActor)) {
+    throw new Error('Only authorized municipal administrators or assigned field officers may submit resolution proof')
   }
 
   const notes = typeof resolutionNotes === 'string' ? resolutionNotes.trim() : ''
@@ -341,18 +440,56 @@ export async function submitResolutionForVerification(
     }
     const complaint = snap.data()
 
-    const eligibleStatuses = ['Pending', 'In Progress', 'Reopened']
-    if (!eligibleStatuses.includes(complaint.status)) {
-      throw new Error(`Complaint with status "${complaint.status}" cannot be submitted for verification`)
+    if (isOfficerActor) {
+      const isAssigned =
+        complaint.assignedOfficerUid === actorUser.uid ||
+        complaint.assignedOfficerId === actorUser.uid ||
+        complaint.assignedWorker?.officerId === actorUser.uid
+      if (!isAssigned) {
+        throw new Error('Only the assigned field officer may submit resolution proof for this complaint')
+      }
+      if (complaint.status !== 'In Progress') {
+        throw new Error(`Assigned officer can only submit In Progress complaints for verification (current: "${complaint.status}")`)
+      }
+    } else {
+      const eligibleStatuses = ['Pending', 'In Progress', 'Reopened']
+      if (!eligibleStatuses.includes(complaint.status)) {
+        throw new Error(`Complaint with status "${complaint.status}" cannot be submitted for verification`)
+      }
+    }
+
+    const assignedOfficerId = complaint.assignedOfficerId || complaint.assignedWorker?.officerId
+    let officerRef = null
+    let officerData = null
+    if (assignedOfficerId && !complaint.workloadReleased) {
+      officerRef = doc(firestoreDb, 'officers', assignedOfficerId)
+      const officerSnap = await transaction.get(officerRef)
+      if (officerSnap.exists()) {
+        officerData = officerSnap.data()
+      }
     }
 
     const now = serverTimestamp()
     const verificationDeadline = Timestamp.fromMillis(Date.now() + VERIFICATION_WINDOW_MS)
     const normalizedProof = {
       ...resolutionProof,
-      uploadedBy: adminUser.uid,
+      uploadedBy: actorUser.uid,
       uploadedAt: now,
     }
+
+    const chained = await stageChainedComplaintEvent(
+      transaction,
+      firestoreDb,
+      complaintId,
+      complaint,
+      {
+        actorUid: actorUser.uid,
+        action: 'Submitted for verification',
+        previousStatus: complaint.status,
+        newStatus: 'Pending Verification',
+        remarks: notes,
+      }
+    )
 
     transaction.update(complaintRef, {
       status: 'Pending Verification',
@@ -360,28 +497,23 @@ export async function submitResolutionForVerification(
       resolutionProof: normalizedProof,
       resolutionPhotos: [resolutionProof.downloadUrl],
       verificationDeadline,
-      submittedForVerificationBy: adminUser.uid,
+      submittedForVerificationBy: actorUser.uid,
       submittedForVerificationAt: now,
+      workloadReleased: true,
+      auditEventCount: chained.auditEventCount,
+      auditChainHeadHash: chained.auditChainHeadHash,
       updatedAt: now,
     })
 
-    const eventRef = doc(collection(firestoreDb, `issues/${complaintId}/events`))
-    transaction.set(
-      eventRef,
-      buildComplaintEvent({
-        actorUid: adminUser.uid,
-        action: 'Submitted for verification',
-        previousStatus: complaint.status,
-        newStatus: 'Pending Verification',
-        remarks: notes,
-      })
-    )
+    if (officerRef && officerData) {
+      decrementOfficerWorkloadIfNeeded(transaction, officerRef, officerData)
+    }
 
     if (complaint.reportedBy) {
       addNotificationToBatch(transaction, {
         recipientUid: complaint.reportedBy,
         recipientRole: 'citizen',
-        senderUid: adminUser.uid,
+        senderUid: actorUser.uid,
         issueId: complaint.complaintId || complaintId,
         type: 'status_update',
         title: 'Resolution Ready for Verification',
@@ -438,7 +570,7 @@ export async function acceptComplaintResolution(
     const assignedOfficerId = complaint.assignedOfficerId || complaint.assignedWorker?.officerId
     let officerRef = null
     let officerData = null
-    if (assignedOfficerId) {
+    if (assignedOfficerId && !complaint.workloadReleased) {
       officerRef = doc(firestoreDb, 'officers', assignedOfficerId)
       const officerSnap = await transaction.get(officerRef)
       if (officerSnap.exists()) {
@@ -470,19 +602,41 @@ export async function acceptComplaintResolution(
       }
     }
 
-    transaction.update(complaintRef, updates)
-    decrementOfficerWorkloadIfNeeded(transaction, officerRef, officerData)
-
-    const eventRef = doc(collection(firestoreDb, `issues/${complaintId}/events`))
-    transaction.set(
-      eventRef,
-      buildComplaintEvent({
+    const chained = await stageChainedComplaintEvent(
+      transaction,
+      firestoreDb,
+      complaintId,
+      complaint,
+      {
         actorUid: citizenUser.uid,
         action: 'Resolution accepted by citizen',
         previousStatus: 'Pending Verification',
         newStatus: 'Resolved',
         remarks: comment || 'Citizen verified and accepted resolution.',
-      })
+      }
+    )
+
+    updates.auditEventCount = chained.auditEventCount
+    updates.auditChainHeadHash = chained.auditChainHeadHash
+
+    transaction.update(complaintRef, updates)
+    stageGlobalStatsTransition(
+      transaction,
+      {
+        prevStatus: complaint.status,
+        nextStatus: 'Resolved',
+        category: complaint.category,
+        prevDepartment: complaint.department,
+      },
+      firestoreDb
+    )
+    decrementOfficerWorkloadIfNeeded(transaction, officerRef, officerData)
+    stageConsolidatedResolutionNotifications(
+      transaction,
+      firestoreDb,
+      complaintId,
+      complaint,
+      citizenUser.uid
     )
 
     return {
@@ -545,23 +699,27 @@ export async function disputeComplaintResolution(
       disputedAt: now,
     }
 
-    transaction.update(complaintRef, {
-      status: 'Disputed',
-      dispute: disputeRecord,
-      updatedAt: now,
-    })
-
-    const eventRef = doc(collection(firestoreDb, `issues/${complaintId}/events`))
-    transaction.set(
-      eventRef,
-      buildComplaintEvent({
+    const chained = await stageChainedComplaintEvent(
+      transaction,
+      firestoreDb,
+      complaintId,
+      complaint,
+      {
         actorUid: citizenUser.uid,
         action: 'Resolution disputed by citizen',
         previousStatus: 'Pending Verification',
         newStatus: 'Disputed',
         remarks: `${reason}: ${trimmedExplanation}`,
-      })
+      }
     )
+
+    transaction.update(complaintRef, {
+      status: 'Disputed',
+      dispute: disputeRecord,
+      auditEventCount: chained.auditEventCount,
+      auditChainHeadHash: chained.auditChainHeadHash,
+      updatedAt: now,
+    })
 
     return {
       success: true,
@@ -609,7 +767,10 @@ export async function reviewComplaintDispute(
     let officerRef = null
     let officerData = null
 
-    if (nextStatus === 'Resolved' && assignedOfficerId) {
+    const shouldDecrementOnResolve = nextStatus === 'Resolved' && !complaint.workloadReleased
+    const shouldIncrementOnRework = nextStatus === 'In Progress' && complaint.workloadReleased === true
+
+    if ((shouldDecrementOnResolve || shouldIncrementOnRework) && assignedOfficerId) {
       officerRef = doc(firestoreDb, 'officers', assignedOfficerId)
       const officerSnap = await transaction.get(officerRef)
       if (officerSnap.exists()) {
@@ -625,30 +786,60 @@ export async function reviewComplaintDispute(
       reviewedAt: now,
     }
 
-    const updates = {
-      status: nextStatus,
-      disputeReview,
-      updatedAt: now,
-    }
-    if (nextStatus === 'Resolved') {
-      updates.resolvedAt = now
-    }
-
-    transaction.update(complaintRef, updates)
-    if (nextStatus === 'Resolved') {
-      decrementOfficerWorkloadIfNeeded(transaction, officerRef, officerData)
-    }
-
-    const eventRef = doc(collection(firestoreDb, `issues/${complaintId}/events`))
-    transaction.set(
-      eventRef,
-      buildComplaintEvent({
+    const chained = await stageChainedComplaintEvent(
+      transaction,
+      firestoreDb,
+      complaintId,
+      complaint,
+      {
         actorUid: adminUser.uid,
         action: outcome === 'UPHOLD_DISPUTE' ? 'Dispute upheld for rework' : 'Dispute overruled',
         previousStatus: 'Disputed',
         newStatus: nextStatus,
         remarks: trimmedRemarks,
-      })
+      }
+    )
+
+    const updates = {
+      status: nextStatus,
+      disputeReview,
+      auditEventCount: chained.auditEventCount,
+      auditChainHeadHash: chained.auditChainHeadHash,
+      updatedAt: now,
+    }
+
+    if (nextStatus === 'Resolved') {
+      updates.resolvedAt = now
+      updates.workloadReleased = true
+    } else if (shouldIncrementOnRework) {
+      updates.workloadReleased = false
+    }
+
+    transaction.update(complaintRef, updates)
+    if (shouldIncrementOnRework) {
+      incrementOfficerWorkloadIfNeeded(transaction, officerRef, officerData)
+    }
+    if (nextStatus === 'Resolved') {
+      if (shouldDecrementOnResolve) {
+        decrementOfficerWorkloadIfNeeded(transaction, officerRef, officerData)
+      }
+      stageConsolidatedResolutionNotifications(
+        transaction,
+        firestoreDb,
+        complaintId,
+        complaint,
+        adminUser.uid
+      )
+    }
+    stageGlobalStatsTransition(
+      transaction,
+      {
+        prevStatus: complaint.status,
+        nextStatus,
+        category: complaint.category,
+        prevDepartment: complaint.department,
+      },
+      firestoreDb
     )
 
     if (complaint.reportedBy) {
@@ -702,7 +893,7 @@ export async function autoVerifyExpiredComplaint(
     const assignedOfficerId = complaint.assignedOfficerId || complaint.assignedWorker?.officerId
     let officerRef = null
     let officerData = null
-    if (assignedOfficerId) {
+    if (assignedOfficerId && !complaint.workloadReleased) {
       officerRef = doc(firestoreDb, 'officers', assignedOfficerId)
       const officerSnap = await transaction.get(officerRef)
       if (officerSnap.exists()) {
@@ -711,27 +902,31 @@ export async function autoVerifyExpiredComplaint(
     }
 
     const now = serverTimestamp()
-    transaction.update(complaintRef, {
-      status: 'Resolved',
-      autoVerified: true,
-      autoVerifiedAt: now,
-      resolvedAt: now,
-      updatedAt: now,
-    })
-
-    decrementOfficerWorkloadIfNeeded(transaction, officerRef, officerData)
-
-    const eventRef = doc(collection(firestoreDb, `issues/${complaintId}/events`))
-    transaction.set(
-      eventRef,
-      buildComplaintEvent({
+    const chained = await stageChainedComplaintEvent(
+      transaction,
+      firestoreDb,
+      complaintId,
+      complaint,
+      {
         actorUid: 'system',
         action: 'Auto-verified after 5-day window',
         previousStatus: 'Pending Verification',
         newStatus: 'Resolved',
         remarks: 'Automatically marked Resolved after 5-day citizen verification period expired.',
-      })
+      }
     )
+
+    transaction.update(complaintRef, {
+      status: 'Resolved',
+      autoVerified: true,
+      autoVerifiedAt: now,
+      resolvedAt: now,
+      auditEventCount: chained.auditEventCount,
+      auditChainHeadHash: chained.auditChainHeadHash,
+      updatedAt: now,
+    })
+
+    decrementOfficerWorkloadIfNeeded(transaction, officerRef, officerData)
 
     return {
       autoVerified: true,
@@ -1020,3 +1215,5 @@ export async function recordSlaEscalation(
     }
   })
 }
+
+export { rerouteComplaintWard, resolveJurisdictionRouting } from './wardRouting'

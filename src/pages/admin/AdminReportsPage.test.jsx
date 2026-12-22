@@ -472,3 +472,13 @@ describe('AdminReportsPage export', () => {
     expect(toast.success).toHaveBeenCalledWith('Exported 40 reports')
   })
 })
+
+describe('AdminReportsPage department scorecard', () => {
+  it('renders the Municipal Department Performance & SLA Scorecard card', async () => {
+    await emit(latest(), page(make(3)))
+
+    const scorecard = el('[data-testid="department-scorecard"]')
+    expect(scorecard).not.toBeNull()
+    expect(scorecard.textContent).toContain('Department Performance & SLA Scorecard')
+  })
+})

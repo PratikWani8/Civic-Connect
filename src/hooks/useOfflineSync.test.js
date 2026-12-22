@@ -15,9 +15,9 @@ const runtime = vi.hoisted(() => ({
   evidenceCleanupError: null,
   cleanupCalls: [],
 }))
-vi.mock('react', () => ({ useCallback: callback => callback, useEffect() {}, useRef: current => ({ current }) }))
+vi.mock('react', () => ({ useCallback: callback => callback, useEffect() {}, useRef: current => ({ current }), useState: initial => [initial, vi.fn()] }))
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: runtime.auth.currentUser }) }))
-vi.mock('@/firebase/services', () => ({ db: {}, auth: runtime.auth }))
+vi.mock('@/firebase/services', () => ({ db: {}, auth: runtime.auth, ensureAppCheckToken: vi.fn(async () => null) }))
 vi.mock('@/firebase/storage', () => ({
   uploadComplaintPhoto: vi.fn(async (file, id) => {
     runtime.uploadCalls.push({ file, id })
@@ -47,31 +47,66 @@ vi.mock('@/firebase/storage', () => ({
     if (runtime.evidenceCleanupError) throw runtime.evidenceCleanupError
     return uploads.map(() => ({ status: 'fulfilled', value: true }))
   }),
+  listComplaintAttemptEvidence: vi.fn(async () => []),
 }))
 vi.mock('@/utils/offlineQueue', () => ({
   getPendingComplaints: async uid => structuredClone([...runtime.pending.values()].filter(item => item.userId === uid)),
+  getOfflineComplaintCount: async uid => [...runtime.pending.values()].filter(item => item.userId === uid).length,
   removeOfflineComplaint: async id => {
     if (runtime.cleanupError) throw runtime.cleanupError
     runtime.pending.delete(id)
   },
   markComplaintSyncing: async () => true,
   markComplaintPending: async () => true,
+  updateOfflineComplaintStatus: async () => true,
+}))
+vi.mock('@/utils/offlineSyncQueue', () => ({
+  QUEUE_CHANGE_EVENT: 'civic-offline-queue-changed',
+  SYNC_STATES: { QUEUED: 'queued', SYNCING: 'syncing', FAILED: 'failed' },
+  calculateBackoffMs: vi.fn(() => 2000),
+  getPendingSubmissionsForSync: vi.fn(async () => []),
+  getQueuedSubmissions: vi.fn(async () => []),
+  registerBackgroundSync: vi.fn(),
+  removeSyncedSubmission: vi.fn(),
+  updateSubmissionState: vi.fn(async () => true),
+}))
+vi.mock('@/utils/syncLock', () => ({
+  withOfflineSyncLock: async (callback, lockName = 'civic_connect_offline_sync_lock') => {
+    const request = globalThis.navigator?.locks?.request
+    if (typeof request === 'function') {
+      return request.call(globalThis.navigator.locks, lockName, { ifAvailable: true }, lock =>
+        lock ? callback() : false
+      )
+    }
+    return callback()
+  },
 }))
 vi.mock('firebase/firestore', () => ({
   doc: (ref, ...parts) => parts.length ? parts.join('/') : `${ref}/${++runtime.id}`,
   collection: (_db, name) => name,
   documentId: () => '__name__',
+  Timestamp: { fromDate: (d) => d },
+  increment: (n) => n,
   orderBy: () => [],
   startAt: value => ['startAt', value],
   limit: () => [],
   where: (field, _op, value) => [field, value],
-  query: (name, ...filters) => ({ name, filters: Object.fromEntries(filters) }),
+  query: (name, ...filters) => ({
+    name,
+    filters: Object.fromEntries(
+      filters.filter((constraint) => Array.isArray(constraint) && constraint.length === 2)
+    ),
+  }),
   getDocsFromServer: async ({ name, filters }) => ({
     docs: runtime.store.read(`${name}/${filters.startAt}`)?.reportedBy === filters.reportedBy
       ? [{ id: filters.startAt }] : [],
   }),
-  getDocFromServer: async key => ({ exists: () => runtime.store.read(key) !== undefined }),
+  getDocFromServer: async key => ({
+    exists: () => runtime.store.read(key) !== undefined,
+    data: () => runtime.store.read(key),
+  }),
   runTransaction: (...args) => runtime.store.runTransaction(...args),
+  Timestamp: { fromDate: date => ({ seconds: Math.floor(date.getTime() / 1000) }) },
   serverTimestamp: () => 'server-time',
 }))
 

@@ -44,9 +44,11 @@ export function BeforeAfterComparisonSlider({
 
     window.addEventListener('pointermove', onPointerMove)
     window.addEventListener('pointerup', onPointerUp)
+    window.addEventListener('pointercancel', onPointerUp)
     return () => {
       window.removeEventListener('pointermove', onPointerMove)
       window.removeEventListener('pointerup', onPointerUp)
+      window.removeEventListener('pointercancel', onPointerUp)
     }
   }, [isDragging, handleMove])
 
@@ -185,7 +187,7 @@ export function BeforeAfterComparisonSlider({
         <div
           ref={containerRef}
           data-testid="before-after-slider"
-          className="relative select-none overflow-hidden rounded-xl border border-gray-200 dark:border-gray-800 bg-gray-900 shadow-sm"
+          className="relative touch-pan-y select-none overflow-hidden rounded-xl border border-gray-200 dark:border-gray-800 bg-gray-900 shadow-sm"
           onPointerDown={(e) => handlePointerDown(e.clientX)}
         >
           {/* Base Layer: After Image */}
@@ -248,22 +250,12 @@ export function BeforeAfterComparisonSlider({
                   setSliderPosition(100)
                 }
               }}
-              className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 flex h-8 w-8 items-center justify-center rounded-full bg-white text-gray-700 shadow-lg border border-gray-200 transition-transform hover:scale-110 active:scale-95 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              className="absolute left-1/2 top-1/2 flex h-8 w-8 items-center justify-center rounded-full bg-white text-gray-700 shadow-lg border border-gray-200 transition-transform hover:scale-110 active:scale-95 focus-visible:ring-4 focus-visible:ring-emerald-500"
+              style={{ translate: `${-sliderPosition}% -50%` }}
             >
-              <ArrowLeftRight className="h-4 w-4" />
+              <ArrowLeftRight aria-hidden="true" className="h-4 w-4" />
             </div>
           </div>
-
-          {/* Hidden range input for accessibility & keyboard / assistive devices */}
-          <input
-            type="range"
-            min="0"
-            max="100"
-            value={Math.round(sliderPosition)}
-            onChange={(e) => setSliderPosition(Number(e.target.value))}
-            aria-label={t('imageComparisonRangeLabel')}
-            className="sr-only"
-          />
 
           {/* Instruction hint */}
           <div className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-black/60 px-3 py-0.5 text-[11px] font-medium text-white/90 backdrop-blur-sm">

@@ -10,14 +10,17 @@ import {
 import {
   Timestamp,
   collection,
+  collectionGroup,
   deleteDoc,
   doc,
   getDoc,
   getDocs,
+  query,
   runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
 } from 'firebase/firestore'
 
 const RULES = readFileSync(
@@ -66,6 +69,17 @@ function makeClientIssue(overrides = {}) {
   }
 }
 
+async function submitClientComplaint(db, userId, issueId, payload) {
+  const rateLimitRef = doc(db, 'reportRateLimits', userId)
+  const issueRef = doc(db, 'issues', issueId)
+
+  return runTransaction(db, async (transaction) => {
+    await transaction.get(rateLimitRef)
+    transaction.set(rateLimitRef, { lastSubmittedAt: serverTimestamp() })
+    transaction.set(issueRef, payload)
+  })
+}
+
 function issue(overrides = {}) {
   return makeIssue(overrides)
 }
@@ -77,7 +91,7 @@ function daysAgo(days) {
 function feedbackPayload(overrides = {}) {
   return {
     rating: 5,
-    tags: ['Quick response', 'Clean finish'],
+    tags: ['Prompt', 'Clean Work', 'Delayed', 'Incomplete'],
     comment: 'Repaired quickly and thoroughly.',
     attachment: null,
     submittedAt: serverTimestamp(),
@@ -105,6 +119,12 @@ async function seedData() {
     await setDoc(doc(db, 'users', 'admin-carol'), {
       name: 'Carol Admin',
       email: 'carol@civic.test',
+      role: 'admin',
+      createdAt: now,
+    })
+    await setDoc(doc(db, 'users', 'admin-dan'), {
+      name: 'Dan Admin',
+      email: 'dan@civic.test',
       role: 'admin',
       createdAt: now,
     })
@@ -207,6 +227,8 @@ describe('Firestore Security Rules (Issue #20 Hardening)', () => {
   const bob = () => testEnv.authenticatedContext('citizen-bob').firestore()
   const admin = () =>
     testEnv.authenticatedContext('admin-carol', { role: 'admin' }).firestore()
+  const otherAdmin = () =>
+    testEnv.authenticatedContext('admin-dan', { role: 'admin' }).firestore()
   const anon = () => testEnv.unauthenticatedContext().firestore()
 
   // -------------------------------------------------------------------------
@@ -320,7 +342,22 @@ describe('Firestore Security Rules (Issue #20 Hardening)', () => {
           name: 'Alice Updated',
           phone: '+919876543210',
           address: '42 Civic Ave',
+          photoURL: 'https://storage.googleapis.com/demo/profile-photos/citizen-alice/avatar.png',
           updatedAt: serverTimestamp(),
+        })
+      )
+    })
+
+    it('DENIES non-string or oversized photoURL updates on profile', async () => {
+      const db = alice()
+      await assertFails(
+        updateDoc(doc(db, 'users', 'citizen-alice'), {
+          photoURL: 12345,
+        })
+      )
+      await assertFails(
+        updateDoc(doc(db, 'users', 'citizen-alice'), {
+          photoURL: 'https://example.com/' + 'a'.repeat(2100),
         })
       )
     })
@@ -372,9 +409,39 @@ describe('Firestore Security Rules (Issue #20 Hardening)', () => {
   // 3. Complaint Lifecycle & Ownership (/issues/{issueId})
   // -------------------------------------------------------------------------
   describe('Complaint Lifecycle & Access Control', () => {
+    it('requires an atomic report limiter write and enforces the 60-second window', async () => {
+      const db = alice()
+      const rateLimitRef = doc(db, 'reportRateLimits', 'citizen-alice')
+
+      await assertFails(
+        setDoc(doc(db, 'issues', 'alice-without-limiter'), makeClientIssue())
+      )
+
+      await assertSucceeds(
+        submitClientComplaint(db, 'citizen-alice', 'alice-first-rate-limited', makeClientIssue())
+      )
+
+      await assertFails(
+        runTransaction(db, async (transaction) => {
+          await transaction.get(rateLimitRef)
+          transaction.set(rateLimitRef, { lastSubmittedAt: serverTimestamp() })
+          transaction.set(
+            doc(db, 'issues', 'alice-second-rate-limited'),
+            makeClientIssue({ complaintId: 'CMP-2026-0009' })
+          )
+        })
+      )
+
+      await assertFails(
+        setDoc(doc(db, 'reportRateLimits', 'citizen-bob'), {
+          lastSubmittedAt: serverTimestamp(),
+        })
+      )
+    })
+
     it('allows a citizen to report a clean Pending complaint', async () => {
       await assertSucceeds(
-        setDoc(doc(alice(), 'issues', 'alice-new-issue'), makeClientIssue({
+        submitClientComplaint(alice(), 'citizen-alice', 'alice-new-issue', makeClientIssue({
           complaintId: 'CMP-2026-0007',
           title: 'Pothole on 5th street',
           description: 'Large pothole in right lane.',
@@ -387,7 +454,7 @@ describe('Firestore Security Rules (Issue #20 Hardening)', () => {
     // Issue #251: Jurisdiction-Aware Routing & Ward Detection Compatibility
     it('allows a citizen to report a complaint with valid jurisdiction metadata (Issue #251)', async () => {
       await assertSucceeds(
-        setDoc(doc(alice(), 'issues', 'alice-ward-issue'), makeClientIssue({
+        submitClientComplaint(alice(), 'citizen-alice', 'alice-ward-issue', makeClientIssue({
           complaintId: 'CMP-2026-0008',
           title: 'Streetlight failure in Connaught Place',
           description: 'Dark junction near block B.',
@@ -405,31 +472,31 @@ describe('Firestore Security Rules (Issue #20 Hardening)', () => {
       const db = alice()
       // wardId must be string
       await assertFails(
-        setDoc(doc(db, 'issues', 'alice-bad-wardid'), makeClientIssue({
+        submitClientComplaint(db, 'citizen-alice', 'alice-bad-wardid', makeClientIssue({
           wardId: 12345,
         }))
       )
       // wardName must be string
       await assertFails(
-        setDoc(doc(db, 'issues', 'alice-bad-wardname'), makeClientIssue({
+        submitClientComplaint(db, 'citizen-alice', 'alice-bad-wardname', makeClientIssue({
           wardName: ['Invalid', 'Array'],
         }))
       )
       // zoneName must be string
       await assertFails(
-        setDoc(doc(db, 'issues', 'alice-bad-zonename'), makeClientIssue({
+        submitClientComplaint(db, 'citizen-alice', 'alice-bad-zonename', makeClientIssue({
           zoneName: { nested: 'Zone' },
         }))
       )
       // wardId exceeding max length (50 chars)
       await assertFails(
-        setDoc(doc(db, 'issues', 'alice-long-wardid'), makeClientIssue({
+        submitClientComplaint(db, 'citizen-alice', 'alice-long-wardid', makeClientIssue({
           wardId: 'W'.repeat(51),
         }))
       )
       // Unexpected arbitrary object field like raw jurisdictionMeta must be rejected
       await assertFails(
-        setDoc(doc(db, 'issues', 'alice-jurisdiction-meta'), makeClientIssue({
+        submitClientComplaint(db, 'citizen-alice', 'alice-jurisdiction-meta', makeClientIssue({
           jurisdictionMeta: { fake: 'data' },
         }))
       )
@@ -438,44 +505,44 @@ describe('Firestore Security Rules (Issue #20 Hardening)', () => {
     it('allows complaint creation without a tracking ID (allocated later)', async () => {
       const payload = makeClientIssue({ complaintId: undefined })
       delete payload.complaintId
-      await assertSucceeds(setDoc(doc(alice(), 'issues', 'alice-no-id'), payload))
+      await assertSucceeds(submitClientComplaint(alice(), 'citizen-alice', 'alice-no-id', payload))
     })
 
     it('DENIES non-Pending creation, spoofed reporters and protected workflow fields', async () => {
       const db = alice()
       await assertFails(
-        setDoc(doc(db, 'issues', 'alice-invalid-status'), makeClientIssue({ status: 'Resolved' }))
+        submitClientComplaint(db, 'citizen-alice', 'alice-invalid-status', makeClientIssue({ status: 'Resolved' }))
       )
       await assertFails(
-        setDoc(doc(db, 'issues', 'alice-spoofed'), makeClientIssue({ reportedBy: 'citizen-bob' }))
+        submitClientComplaint(db, 'citizen-alice', 'alice-spoofed', makeClientIssue({ reportedBy: 'citizen-bob' }))
       )
       await assertFails(
-        setDoc(doc(db, 'issues', 'alice-department'), makeClientIssue({
+        submitClientComplaint(db, 'citizen-alice', 'alice-department', makeClientIssue({
           department: 'Hacked Department',
         }))
       )
       await assertFails(
-        setDoc(doc(db, 'issues', 'alice-resolved-at'), makeClientIssue({
+        submitClientComplaint(db, 'citizen-alice', 'alice-resolved-at', makeClientIssue({
           resolvedAt: serverTimestamp(),
         }))
       )
       await assertFails(
-        setDoc(doc(db, 'issues', 'alice-feedback'), makeClientIssue({
+        submitClientComplaint(db, 'citizen-alice', 'alice-feedback', makeClientIssue({
           feedback: { rating: 5 },
         }))
       )
       await assertFails(
-        setDoc(doc(db, 'issues', 'alice-worker'), makeClientIssue({
+        submitClientComplaint(db, 'citizen-alice', 'alice-worker', makeClientIssue({
           assignedWorker: { name: 'Fake' },
         }))
       )
       await assertFails(
-        setDoc(doc(db, 'issues', 'alice-bad-id'), makeClientIssue({
+        submitClientComplaint(db, 'citizen-alice', 'alice-bad-id', makeClientIssue({
           complaintId: 'ADMIN-0001',
         }))
       )
       await assertFails(
-        setDoc(doc(db, 'issues', 'alice-forged-endorsements'), makeClientIssue({
+        submitClientComplaint(db, 'citizen-alice', 'alice-forged-endorsements', makeClientIssue({
           endorsedBy: ['citizen-bob'],
           endorsementCount: 1,
         }))
@@ -696,6 +763,18 @@ describe('Firestore Security Rules (Issue #20 Hardening)', () => {
         })
       )
       await assertFails(
+        updateDoc(doc(alice(), 'issues', 'issue-resolved-alice'), {
+          feedback: feedbackPayload({ tags: ['Quick response'] }),
+          updatedAt: serverTimestamp(),
+        })
+      )
+      await assertFails(
+        updateDoc(doc(alice(), 'issues', 'issue-resolved-alice'), {
+          feedback: feedbackPayload({ rating: 4 }),
+          updatedAt: serverTimestamp(),
+        })
+      )
+      await assertFails(
         updateDoc(doc(alice(), 'issues', 'issue-pending-alice'), {
           feedback: feedbackPayload(),
           updatedAt: serverTimestamp(),
@@ -770,6 +849,37 @@ describe('Firestore Security Rules (Issue #20 Hardening)', () => {
   // 6. Notifications
   // -------------------------------------------------------------------------
   describe('Notification Ownership & Permissions', () => {
+    it('isolates admin receipts and acknowledgments without changing the shared notification', async () => {
+      const carolReceipt = doc(admin(), 'notifications', 'notif-admin', 'receipts', 'admin-carol')
+      const danReceipt = doc(otherAdmin(), 'notifications', 'notif-admin', 'receipts', 'admin-dan')
+      await assertFails(updateDoc(doc(admin(), 'notifications', 'notif-admin'), { read: true }))
+      await Promise.all([
+        assertSucceeds(setDoc(carolReceipt, {
+          adminUid: 'admin-carol', readAt: serverTimestamp(),
+        })),
+        assertSucceeds(setDoc(danReceipt, {
+          adminUid: 'admin-dan', readAt: serverTimestamp(),
+          acknowledgedAt: serverTimestamp(), acknowledgedBy: 'admin-dan',
+        })),
+      ])
+      await assertFails(getDoc(doc(otherAdmin(), 'notifications', 'notif-admin', 'receipts', 'admin-carol')))
+      await assertFails(setDoc(doc(otherAdmin(), 'notifications', 'notif-admin', 'receipts', 'admin-carol'), {
+        adminUid: 'admin-carol', readAt: serverTimestamp(),
+      }))
+      await assertSucceeds(getDoc(carolReceipt))
+      await assertSucceeds(getDoc(danReceipt))
+      await assertSucceeds(updateDoc(carolReceipt, {
+        acknowledgedAt: serverTimestamp(), acknowledgedBy: 'admin-carol',
+      }))
+      await assertFails(updateDoc(danReceipt, { acknowledgedBy: 'admin-carol' }))
+      await assertFails(deleteDoc(danReceipt))
+      const shared = await assertSucceeds(getDoc(doc(admin(), 'notifications', 'notif-admin')))
+      if (shared.data().read !== false) throw new Error('Shared admin notification was mutated')
+      const ownReceipts = await assertSucceeds(getDocs(query(
+        collectionGroup(admin(), 'receipts'), where('adminUid', '==', 'admin-carol')
+      )))
+      if (ownReceipts.size !== 1) throw new Error('Incorrect admin receipt count')
+    })
     it('enforces owner/admin read access', async () => {
       await assertSucceeds(getDoc(doc(alice(), 'notifications', 'notif-alice')))
       await assertFails(getDoc(doc(bob(), 'notifications', 'notif-alice')))
@@ -1132,7 +1242,10 @@ describe('Firestore Security Rules (Issue #20 Hardening)', () => {
 
       await assertSucceeds(
         runTransaction(db, async (tx) => {
+          const rateLimitRef = doc(db, 'reportRateLimits', 'citizen-alice')
+          await tx.get(rateLimitRef)
           tx.set(issueRef, makeClientIssue({ complaintId: 'CMP-2026-0008' }))
+          tx.set(rateLimitRef, { lastSubmittedAt: serverTimestamp() })
           tx.set(receiptRef, { createdAt: serverTimestamp() })
         })
       )
@@ -1447,6 +1560,100 @@ describe('Firestore Security Rules (Issue #20 Hardening)', () => {
           doc(collection(adminDb, 'issues', issueId, 'messages')),
           validMessage(adminUid, 'admin', 'Charlie Admin')
         )
+      )
+    })
+  })
+
+  describe('Field Officer RBAC (Issue #318)', () => {
+    const officer1Uid = 'officer-1'
+    const officer2Uid = 'officer-2'
+    const assignedIssueId = 'issue-assigned-1'
+    const otherOfficerIssueId = 'issue-assigned-2'
+    const unassignedIssueId = 'issue-unassigned-1'
+
+    beforeEach(async () => {
+      await testEnv.withSecurityRulesDisabled(async (context) => {
+        const db = context.firestore()
+        const now = Timestamp.fromMillis(Date.now())
+        await setDoc(doc(db, 'users', officer1Uid), {
+          name: 'Officer One',
+          email: 'officer1@civic.test',
+          role: 'officer',
+          createdAt: now,
+        })
+        await setDoc(doc(db, 'officers', officer1Uid), {
+          name: 'Officer One',
+          activeComplaints: 1,
+          activeCount: 1,
+        })
+        await setDoc(doc(db, 'issues', assignedIssueId), makeIssue({
+          status: 'In Progress',
+          assignedOfficerUid: officer1Uid,
+          assignedOfficerId: officer1Uid,
+        }))
+        await setDoc(doc(db, 'issues', otherOfficerIssueId), makeIssue({
+          status: 'In Progress',
+          assignedOfficerUid: officer2Uid,
+          assignedOfficerId: officer2Uid,
+        }))
+        await setDoc(doc(db, 'issues', unassignedIssueId), makeIssue({
+          status: 'Pending',
+        }))
+        await setDoc(doc(db, 'settings', 'general'), {
+          maintenanceMode: false,
+        })
+      })
+    })
+
+    it('allows assigned officer to read their assigned complaint but denies unassigned and other officers complaints', async () => {
+      const officerDb = testEnv.authenticatedContext(officer1Uid, { role: 'officer' }).firestore()
+      await assertSucceeds(getDoc(doc(officerDb, 'issues', assignedIssueId)))
+      await assertFails(getDoc(doc(officerDb, 'issues', otherOfficerIssueId)))
+      await assertFails(getDoc(doc(officerDb, 'issues', unassignedIssueId)))
+    })
+
+    it('denies officer access to admin settings and other officers records', async () => {
+      const officerDb = testEnv.authenticatedContext(officer1Uid, { role: 'officer' }).firestore()
+      await assertFails(getDoc(doc(officerDb, 'settings', 'general')))
+      await assertFails(setDoc(doc(officerDb, 'settings', 'general'), { maintenanceMode: true }))
+      await assertFails(getDoc(doc(officerDb, 'officers', officer2Uid)))
+    })
+
+    it('prevents citizens from escalating their role to officer via registration or profile update', async () => {
+      const newCitizenDb = testEnv.authenticatedContext('new-user-1').firestore()
+      await assertFails(
+        setDoc(doc(newCitizenDb, 'users', 'new-user-1'), {
+          name: 'Escalator',
+          email: 'esc@civic.test',
+          role: 'officer',
+          createdAt: serverTimestamp(),
+        })
+      )
+
+      const aliceDb = testEnv.authenticatedContext('citizen-alice').firestore()
+      await assertFails(
+        updateDoc(doc(aliceDb, 'users', 'citizen-alice'), {
+          role: 'officer',
+        })
+      )
+    })
+
+    it('allows assigned officer to transition In Progress -> Pending Verification with proof', async () => {
+      const officerDb = testEnv.authenticatedContext(officer1Uid, { role: 'officer' }).firestore()
+      await assertSucceeds(
+        updateDoc(doc(officerDb, 'issues', assignedIssueId), {
+          status: 'Pending Verification',
+          resolutionNotes: 'Replaced broken lamp post fuse.',
+          resolutionProof: {
+            downloadUrl: 'https://storage.test/proof.jpg',
+            path: `complaint-resolution-proof/${assignedIssueId}/proof.jpg`,
+          },
+          resolutionPhotos: ['https://storage.test/proof.jpg'],
+          submittedForVerificationBy: officer1Uid,
+          submittedForVerificationAt: serverTimestamp(),
+          workloadReleased: true,
+          updatedAt: serverTimestamp(),
+        })
       )
     })
   })
