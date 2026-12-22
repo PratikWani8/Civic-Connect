@@ -140,4 +140,21 @@ describe('AccessibilityBar', () => {
       screen.getByRole('button', { name: 'Increase text size' })
     ).toBeDisabled()
   })
+
+  it('exposes initial aria-pressed="false" on high contrast toggle and focus-visible classes on all controls', () => {
+    renderAccessibilityBar()
+
+    const contrastButton = screen.getByRole('button', {
+      name: 'Toggle high contrast mode',
+    })
+    expect(contrastButton).toHaveAttribute('aria-pressed', 'false')
+
+    const buttons = screen.getAllByRole('button')
+    expect(buttons).toHaveLength(4)
+    for (const button of buttons) {
+      expect(button).toHaveClass('focus-visible:outline-none')
+      expect(button).toHaveClass('focus-visible:ring-2')
+      expect(button).toHaveClass('focus-visible:ring-primary-500')
+    }
+  })
 })

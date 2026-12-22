@@ -82,7 +82,7 @@ export default function AccessibilityBar() {
         onClick={decreaseFont}
         disabled={fontSize === FONT_SIZES[0]}
         aria-label={t('decreaseTextSize')}
-        className="rounded-md border px-3 py-2 text-gray-900 hover:bg-gray-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50 dark:text-white dark:hover:bg-gray-800"
+        className="rounded-md border px-3 py-2 text-gray-900 hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 disabled:opacity-50 dark:text-white dark:hover:bg-gray-800"
       >
         A−
       </button>
@@ -91,7 +91,7 @@ export default function AccessibilityBar() {
         type="button"
         onClick={() => setFontSize(DEFAULT_SIZE)}
         aria-label={t('resetTextSize')}
-        className="rounded-md border px-3 py-2 text-gray-900 hover:bg-gray-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:text-white dark:hover:bg-gray-800"
+        className="rounded-md border px-3 py-2 text-gray-900 hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:text-white dark:hover:bg-gray-800"
       >
         A
       </button>
@@ -101,7 +101,7 @@ export default function AccessibilityBar() {
         onClick={increaseFont}
         disabled={fontSize === FONT_SIZES[FONT_SIZES.length - 1]}
         aria-label={t('increaseTextSize')}
-        className="rounded-md border px-3 py-2 text-gray-900 hover:bg-gray-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50 dark:text-white dark:hover:bg-gray-800"
+        className="rounded-md border px-3 py-2 text-gray-900 hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 disabled:opacity-50 dark:text-white dark:hover:bg-gray-800"
       >
         A+
       </button>
@@ -111,7 +111,7 @@ export default function AccessibilityBar() {
         onClick={() => setHighContrast((current) => !current)}
         aria-label={t('toggleHighContrast')}
         aria-pressed={highContrast}
-        className="rounded-md border px-3 py-2 text-gray-900 hover:bg-gray-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:text-white dark:hover:bg-gray-800"
+        className="rounded-md border px-3 py-2 text-gray-900 hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:text-white dark:hover:bg-gray-800"
       >
         {t('highContrast')} {highContrast ? t('on') : t('off')}
       </button>
