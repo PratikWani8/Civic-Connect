@@ -57,6 +57,7 @@ vi.mock('@/components/citizen/VoiceRecorder', () => ({
 }))
 
 vi.mock('react-router-dom', () => ({
+  useSearchParams: () => [new URLSearchParams()],
   useNavigate: () => mockNavigate,
   Link: ({ children }) => children,
 }))

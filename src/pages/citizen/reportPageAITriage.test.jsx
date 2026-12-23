@@ -32,6 +32,7 @@ const mocks = vi.hoisted(() => {
 })
 
 vi.mock('react-router-dom', () => ({
+  useSearchParams: () => [new URLSearchParams()],
   useNavigate: () => mocks.navigate,
   Link: ({ children, to }) => <a href={to}>{children}</a>,
 }))

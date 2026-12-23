@@ -158,6 +158,7 @@ export function AdminReportsPage() {
   const [pageIndex, setPageIndex] = useState(0)
   const [hasMore, setHasMore] = useState(false)
   const [exportingCsv, setExportingCsv] = useState(false)
+  const searchInputRef = useRef(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
   const [showSuggestions, setShowSuggestions] = useState(false)
@@ -595,6 +596,7 @@ export function AdminReportsPage() {
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
 
           <Input
+            ref={searchInputRef}
             className="pl-9 pr-9"
             placeholder={t('adminReportsSearchPlaceholder')}
             value={searchQuery}
@@ -621,6 +623,7 @@ export function AdminReportsPage() {
                 setSearchQuery('')
                 setDebouncedSearch('')
                 setShowSuggestions(false)
+                searchInputRef.current?.focus()
               }}
               className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400"
             >

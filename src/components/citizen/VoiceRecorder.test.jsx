@@ -479,4 +479,150 @@ describe('VoiceRecorder', () => {
       delete globalThis.AudioContext
     }
   })
+
+  it('accepts valid audio blobs with normalized MIME types and emits no validation error', async () => {
+    const onRecordingComplete = vi.fn()
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    class NormalizedMimeRecorder extends MockMediaRecorder {
+      constructor(stream, options) {
+        super(stream, options)
+        this.mimeType = 'AUDIO/WEBM; codecs=opus'
+      }
+    }
+
+    globalThis.MediaRecorder = NormalizedMimeRecorder
+
+    await renderRecorder({ onRecordingComplete })
+    await clickButton('Start recording')
+    await clickButton('Stop recording')
+
+    expect(onRecordingComplete).toHaveBeenCalledTimes(1)
+    expect(onRecordingComplete).toHaveBeenCalledWith(
+      expect.objectContaining({
+        blob: expect.any(Blob),
+        contentType: 'audio/webm; codecs=opus',
+      })
+    )
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+    expect(warnSpy).not.toHaveBeenCalled()
+  })
+
+  it('rejects unsupported MIME types with role="alert" and sanitized telemetry', async () => {
+    const onRecordingComplete = vi.fn()
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    class UnsupportedMimeRecorder extends MockMediaRecorder {
+      constructor(stream, options) {
+        super(stream, options)
+        this.mimeType = 'video/mp4'
+      }
+    }
+
+    globalThis.MediaRecorder = UnsupportedMimeRecorder
+
+    await renderRecorder({ onRecordingComplete })
+    await clickButton('Start recording')
+    await clickButton('Stop recording')
+
+    expect(onRecordingComplete).not.toHaveBeenCalled()
+    const alert = container.querySelector('[role="alert"]')
+    expect(alert).not.toBeNull()
+    expect(alert.textContent).toContain('Unsupported audio format')
+    expect(warnSpy).toHaveBeenCalledWith('[VoiceRecorder] Validation failed:', {
+      category: 'unsupported_audio_mime_type',
+    })
+    const telemetryPayload = JSON.stringify(warnSpy.mock.calls)
+    expect(telemetryPayload).not.toContain('test audio')
+    expect(mockTrack.stop).toHaveBeenCalled()
+    expect(container.textContent).toContain('Start recording')
+  })
+
+  it('rejects oversized audio payloads with role="alert" and sanitized telemetry', async () => {
+    const onRecordingComplete = vi.fn()
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    class OversizedRecorder extends MockMediaRecorder {
+      stop() {
+        if (this.state !== 'recording') return
+        this.state = 'inactive'
+        const largeBuffer = new Uint8Array(10 * 1024 * 1024 + 1)
+        this.ondataavailable?.({
+          data: new Blob([largeBuffer], { type: 'audio/webm' }),
+        })
+        this.onstop?.()
+      }
+    }
+
+    globalThis.MediaRecorder = OversizedRecorder
+
+    await renderRecorder({ onRecordingComplete })
+    await clickButton('Start recording')
+    await clickButton('Stop recording')
+
+    expect(onRecordingComplete).not.toHaveBeenCalled()
+    const alert = container.querySelector('[role="alert"]')
+    expect(alert).not.toBeNull()
+    expect(alert.textContent).toContain('10 MB')
+    expect(warnSpy).toHaveBeenCalledWith('[VoiceRecorder] Validation failed:', {
+      category: 'audio_payload_too_large',
+    })
+    expect(mockTrack.stop).toHaveBeenCalled()
+    expect(container.textContent).toContain('Start recording')
+  })
+
+  it('rejects empty audio payloads with role="alert" and sanitized telemetry', async () => {
+    const onRecordingComplete = vi.fn()
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    class EmptyRecorder extends MockMediaRecorder {
+      stop() {
+        if (this.state !== 'recording') return
+        this.state = 'inactive'
+        this.ondataavailable?.({
+          data: new Blob([], { type: 'audio/webm' }),
+        })
+        this.onstop?.()
+      }
+    }
+
+    globalThis.MediaRecorder = EmptyRecorder
+
+    await renderRecorder({ onRecordingComplete })
+    await clickButton('Start recording')
+    await clickButton('Stop recording')
+
+    expect(onRecordingComplete).not.toHaveBeenCalled()
+    const alert = container.querySelector('[role="alert"]')
+    expect(alert).not.toBeNull()
+    expect(warnSpy).toHaveBeenCalledWith('[VoiceRecorder] Validation failed:', {
+      category: 'empty_audio_payload',
+    })
+  })
+
+  it('clears previous validation error when a new valid recording succeeds', async () => {
+    const onRecordingComplete = vi.fn()
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    class UnsupportedMimeRecorder extends MockMediaRecorder {
+      constructor(stream, options) {
+        super(stream, options)
+        this.mimeType = 'video/mp4'
+      }
+    }
+
+    globalThis.MediaRecorder = UnsupportedMimeRecorder
+
+    await renderRecorder({ onRecordingComplete })
+    await clickButton('Start recording')
+    await clickButton('Stop recording')
+    expect(container.querySelector('[role="alert"]')).not.toBeNull()
+
+    globalThis.MediaRecorder = MockMediaRecorder
+    await clickButton('Start recording')
+    await clickButton('Stop recording')
+
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+    expect(onRecordingComplete).toHaveBeenCalledTimes(1)
+  })
 })

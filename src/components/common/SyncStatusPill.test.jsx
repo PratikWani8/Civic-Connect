@@ -10,9 +10,6 @@ const state = vi.hoisted(() => ({
   hasFailed: false,
 }))
 
-vi.mock('@/hooks/useOfflineSync', () => ({
-  useOfflineSync: () => ({ ...state, syncComplaints: sync }),
-}))
 
 beforeEach(() => {
   sync.mockClear()
@@ -25,14 +22,14 @@ beforeEach(() => {
 })
 
 it('shows the queued complaint count when the device is offline', () => {
-  const { container } = render(<SyncStatusPill />)
+  const { container } = render(<SyncStatusPill {...state} syncComplaints={sync} />)
   expect(container.querySelector('[role="status"]')?.textContent).toContain('2 complaints waiting for connection')
   expect(screen.queryByRole('button', { name: /retry now/i })).toBeNull()
 })
 
 it('shows an active syncing message and pulsing indicator', () => {
   Object.assign(state, { isOnline: true, isSyncing: true })
-  const { container } = render(<SyncStatusPill />)
+  const { container } = render(<SyncStatusPill {...state} syncComplaints={sync} />)
   expect(container.querySelector('[role="status"]')?.textContent).toContain('Syncing 2 complaints to municipal server')
   expect(container.querySelector('.animate-pulse')).not.toBeNull()
   expect(screen.getByRole('button', { name: /retrying/i }).disabled).toBe(true)
@@ -40,7 +37,7 @@ it('shows an active syncing message and pulsing indicator', () => {
 
 it('shows a warning and invokes the sync worker when Retry Now is clicked', () => {
   Object.assign(state, { isOnline: true, hasFailed: true })
-  render(<SyncStatusPill />)
+  render(<SyncStatusPill {...state} syncComplaints={sync} />)
   expect(screen.getByRole('alert').textContent).toContain('2 complaints not synced')
   fireEvent.click(screen.getByRole('button', { name: /retry now/i }))
   expect(sync).toHaveBeenCalledOnce()
@@ -48,6 +45,6 @@ it('shows a warning and invokes the sync worker when Retry Now is clicked', () =
 
 it('does not render when there are no queued complaints', () => {
   state.pendingCount = 0
-  const { container } = render(<SyncStatusPill />)
+  const { container } = render(<SyncStatusPill {...state} syncComplaints={sync} />)
   expect(container.childElementCount).toBe(0)
 })

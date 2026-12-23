@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  QUEUE_CHANGE_EVENT,
   SYNC_STATES,
   calculateBackoffMs,
   enqueueOfflineSubmission,
@@ -12,6 +11,19 @@ import {
   subscribeOfflineQueueChanges,
   updateSubmissionState,
 } from './offlineSyncQueue'
+
+import { migrateOfflineSubmissions } from './offlineMigration'
+
+const legacy = vi.hoisted(() => ({
+  drafts: vi.fn(), pending: vi.fn(), removeDraft: vi.fn(), removePending: vi.fn(),
+}))
+vi.mock('./idbOfflineDrafts', () => ({
+  getOfflineDraftsWithIdb: legacy.drafts, removeOfflineDraftWithIdb: legacy.removeDraft,
+  compressImageForOffline: file => file,
+}))
+vi.mock('./offlineQueue', () => ({
+  getPendingComplaints: legacy.pending, removeOfflineComplaint: legacy.removePending,
+}))
 
 describe('offlineSyncQueue integration & retry logic (Issue #352)', () => {
   let mockStore
@@ -68,6 +80,38 @@ describe('offlineSyncQueue integration & retry logic (Issue #352)', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
+  })
+
+  it('keeps the source on write failure and resumes migration without resetting retries or evidence', async () => {
+    const item = {
+      localId: 'old', userId: 'owner', localReceiptId: 'OFF-original',
+      createdAt: '2026-01-01T00:00:00Z', photoBlob: new Uint8Array([3, 4]),
+      audioBlob: new Uint8Array([5]), retryCount: 2, nextRetryAt: 50, syncState: 'failed',
+      evidenceAttemptIds: ['first'],
+    }
+    legacy.drafts.mockResolvedValue([item, { ...item, userId: 'other', localId: 'other' }])
+    legacy.pending.mockResolvedValue([])
+    vi.spyOn(mockStore, 'set').mockImplementationOnce(() => { throw new Error('quota') })
+    expect(await migrateOfflineSubmissions('owner')).toHaveLength(1)
+    expect(legacy.removeDraft).not.toHaveBeenCalled()
+    legacy.removeDraft.mockRejectedValueOnce(new Error('interrupted'))
+    expect(await migrateOfflineSubmissions('owner')).toHaveLength(1)
+    expect(await getQueuedSubmissions('owner')).toMatchObject([structuredClone(item)])
+    await updateSubmissionState('old', SYNC_STATES.CONFLICT, { retryCount: 3 })
+    legacy.pending.mockResolvedValue([{ ...item, syncStatus: 'pending' }])
+    expect(await migrateOfflineSubmissions('owner')).toEqual([])
+    expect(await getQueuedSubmissions()).toMatchObject([{ ...structuredClone(item), syncState: 'conflict', retryCount: 3 }])
+    expect(legacy.removePending).toHaveBeenCalledWith('old')
+    expect(legacy.removeDraft).not.toHaveBeenCalledWith('other')
+  })
+
+  it('rejects collisions across accounts and concurrent claims on an active upload', async () => {
+    const item = { userId: 'a', localId: 'collision' }
+    await enqueueOfflineSubmission(item)
+    await expect(enqueueOfflineSubmission({ ...item, userId: 'b' })).rejects.toThrow('collision')
+    expect(await updateSubmissionState(item.localId, 'syncing', { claim: true })).toBe(true)
+    expect(await updateSubmissionState(item.localId, 'syncing', { claim: true })).toBe(false)
+    expect(await getQueuedSubmissions('b')).toEqual([])
   })
 
   it('generates formatted local receipt IDs and exponential backoff delays', () => {

@@ -1,5 +1,9 @@
+import { compressImageForOffline } from './idbOfflineDrafts'
 import { findWardForCoordinates } from './geo'
 import { generateIdempotencyKey } from './offlineConcurrency'
+import { generateLocalReceiptId } from './offlineReceipt'
+
+export { generateLocalReceiptId }
 
 const DB_NAME = 'civic-connect-offline-sync'
 const DB_VERSION = 1
@@ -15,22 +19,7 @@ export const SYNC_STATES = Object.freeze({
   CONFLICT: 'conflict',
 })
 
-const STALE_SYNC_TIMEOUT_MS = 120000
-
-/**
- * Generates an immediate, verifiable local receipt ID (e.g. OFF-20261204-A7F3)
- * for optimistic ticket handoff while offline.
- */
-export function generateLocalReceiptId(now = new Date()) {
-  const yyyy = now.getFullYear()
-  const mm = String(now.getMonth() + 1).padStart(2, '0')
-  const dd = String(now.getDate()).padStart(2, '0')
-  const rawToken =
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID().replace(/-/g, '').slice(0, 4).toUpperCase()
-      : Math.random().toString(16).slice(2, 6).toUpperCase()
-  return `OFF-${yyyy}${mm}${dd}-${rawToken}`
-}
+export const STALE_SYNC_TIMEOUT_MS = 120000
 
 /**
  * Exponential backoff delay in milliseconds (capped at 5 minutes).
@@ -96,8 +85,12 @@ function sortFifo(records = []) {
  * Enqueues an offline complaint draft along with its binary photo Blob and voice recording Blob.
  */
 export async function enqueueOfflineSubmission(payload) {
-  const db = await openSyncDatabase()
+  const photoFile = payload.photoFile ? await compressImageForOffline(payload.photoFile) : null
+  return persistSubmission({ ...payload, photoFile })
+}
 
+export async function persistSubmission(payload) {
+  if (!payload.userId) throw new Error('Missing submission owner')
   const photoBlob = payload.photoFile || payload.photoBlob || null
   const photoName = photoBlob?.name || payload.photoName || null
   const photoType = photoBlob?.type || payload.photoType || null
@@ -149,30 +142,46 @@ export async function enqueueOfflineSubmission(payload) {
     wardName,
     zoneName,
     jurisdictionMeta,
-    syncState: SYNC_STATES.QUEUED,
+    syncState: payload.syncState || (payload.syncStatus === 'syncing' ? SYNC_STATES.SYNCING : SYNC_STATES.QUEUED),
     idempotencyKey:
       payload.idempotencyKey ||
       generateIdempotencyKey(localId, payload.operationType || 'create'),
     expectedVersion: payload.expectedVersion ?? 1,
-    retryCount: 0,
-    nextRetryAt: 0,
-    lastError: null,
-    createdAt: now.toISOString(),
+    retryCount: payload.retryCount ?? 0,
+    nextRetryAt: payload.nextRetryAt ?? 0,
+    lastError: payload.lastError ?? null,
+    createdAt: payload.createdAt || now.toISOString(),
   }
 
+  const db = await openSyncDatabase()
   const saved = await new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite')
-    tx.objectStore(STORE_NAME).put(record)
+    const store = tx.objectStore(STORE_NAME)
+    const request = store.get(localId)
+    request.onsuccess = () => {
+      const existing = request.result
+      if (existing) {
+        if (existing.userId !== record.userId || existing.idempotencyKey && existing.idempotencyKey !== record.idempotencyKey) {
+          reject(new Error('Offline submission ID collision'))
+          return
+        }
+        // A previous migration may have committed before source cleanup failed.
+        const photo = existing.photoFile || existing.photoBlob || photoBlob
+        const audio = existing.audioBlob || existing.audioFile || existing.voiceNote?.blob || audioBlob
+        Object.assign(record, existing, { photoBlob: photo, photoFile: photo, audioBlob: audio })
+      }
+      try {
+        store.put(record)
+      } catch (error) {
+        reject(error)
+      }
+    }
 
     tx.oncomplete = () => {
       db.close()
       resolve(record)
     }
-    tx.onerror = () => {
-      db.close()
-      reject(tx.error)
-    }
-    tx.onabort = () => {
+    tx.onabort = tx.onerror = () => {
       db.close()
       reject(tx.error)
     }
@@ -239,7 +248,7 @@ export async function updateSubmissionState(localId, syncState, meta = {}) {
 
     getReq.onsuccess = () => {
       const record = getReq.result
-      if (!record) {
+      if (!record || (meta.claim && record.syncState === SYNC_STATES.SYNCING && Date.now() - Date.parse(record.syncAttemptAt) <= STALE_SYNC_TIMEOUT_MS)) {
         resolve(false)
         return
       }
@@ -262,7 +271,7 @@ export async function updateSubmissionState(localId, syncState, meta = {}) {
       db.close()
       resolve(true)
     }
-    tx.onerror = () => {
+    tx.onabort = tx.onerror = () => {
       db.close()
       reject(tx.error)
     }
@@ -287,7 +296,7 @@ export async function removeSyncedSubmission(localId) {
       db.close()
       resolve()
     }
-    tx.onerror = () => {
+    tx.onabort = tx.onerror = () => {
       db.close()
       reject(tx.error)
     }

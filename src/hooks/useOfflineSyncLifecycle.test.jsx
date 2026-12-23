@@ -3,7 +3,6 @@
 import { StrictMode, act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import SyncStatusPill from '@/components/common/SyncStatusPill'
 import { useOfflineSync } from './useOfflineSync'
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
@@ -12,7 +11,6 @@ const runtime = vi.hoisted(() => ({
   auth: { currentUser: { uid: 'citizen-1' } },
   user: { uid: 'citizen-1' },
   online: true,
-  legacyCount: 0,
   submissions: new Map(),
   syncImpl: null,
   syncCalls: [],
@@ -38,6 +36,7 @@ vi.mock('@/utils/syncLock', () => ({
   withOfflineSyncLock: async (fn) => fn(),
 }))
 
+vi.mock('@/utils/offlineMigration', () => ({ migrateOfflineSubmissions: async () => [] }))
 vi.mock('@/utils/offlineQueue', () => ({
   getOfflineComplaintCount: vi.fn(async () => runtime.legacyCount),
   getPendingComplaints: vi.fn(async () => []),
@@ -50,12 +49,12 @@ vi.mock('@/utils/offlineSyncQueue', () => {
   const SYNC_STATES = Object.freeze({
     QUEUED: 'queued',
     SYNCING: 'syncing',
-    FAILED: 'failed',
+    CONFLICT: 'conflict', FAILED: 'failed',
   })
 
   return {
-    QUEUE_CHANGE_EVENT: 'civic-offline-queue-changed',
     SYNC_STATES,
+    subscribeOfflineQueueChanges: () => () => {},
     calculateBackoffMs: (retryCount = 0, baseMs = 2000, maxMs = 300000) =>
       Math.min(maxMs, baseMs * Math.pow(2, Math.max(0, Number(retryCount) || 0))),
     getQueuedSubmissions: async (uid) =>
@@ -115,7 +114,6 @@ describe('useOfflineSync lifecycle and retryTimerRef regression', () => {
     runtime.auth.currentUser = { uid: 'citizen-1' }
     runtime.user = { uid: 'citizen-1' }
     runtime.online = true
-    runtime.legacyCount = 0
     runtime.submissions = new Map()
     runtime.syncCalls = []
     runtime.syncImpl = async () => {}
@@ -147,13 +145,26 @@ describe('useOfflineSync lifecycle and retryTimerRef regression', () => {
     await act(async () => {
       root.render(
         <StrictMode>
-          <SyncStatusPill />
+          <HookHarness onApi={api => { latestApi = api }} />
         </StrictMode>
       )
     })
     await flushEffects()
 
     expect(console.error).not.toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('preserves version conflicts across manual and automatic retries', async () => {
+    runtime.submissions.set('edit', { userId: 'citizen-1', localId: 'edit', syncState: 'queued' })
+    runtime.syncImpl = async () => { throw Object.assign(new Error('Changed'), { code: 'VERSION_CONFLICT' }) }
+    await act(async () => {
+      root.render(<HookHarness onApi={api => { latestApi = api }} />)
+    })
+    await act(async () => { await latestApi.syncComplaints({ forceAll: true }) })
+    expect(runtime.syncCalls).toEqual(['edit'])
+    expect(runtime.submissions.get('edit')).toMatchObject({ syncState: 'conflict', lastError: 'Changed' })
+    expect(latestApi.pendingCount).toBe(1)
     expect(vi.getTimerCount()).toBe(0)
   })
 

@@ -517,26 +517,6 @@ export function AdminComplaintDetailsPage() {
     }
   }, [])
 
-  useEffect(() => {
-    if (!id || !actorUid) return undefined
-
-    setAuditError(false)
-
-    const unsubscribe = subscribeToAdminAudit(
-      id,
-      entries => {
-        setAuditEntries(entries)
-        setAuditError(false)
-      },
-      error => {
-        console.error('Admin audit history error:', error)
-        setAuditError(true)
-      }
-    )
-
-    return unsubscribe
-  }, [id, actorUid])
-
   const handleStatusUpdate = async () => {
     const next = nextStatus[complaint.status]
 

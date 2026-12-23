@@ -1,37 +1,43 @@
-
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState } from 'react'
 import { WifiOff, Inbox, RefreshCw } from 'lucide-react'
 import { useLanguage } from '@/contexts/LanguageContext'
-import { auth } from '@/firebase/services'
-import {
-  getQueuedSubmissions,
-  subscribeOfflineQueueChanges,
-} from '@/utils/offlineSyncQueue'
 import { OfflineOutboxModal } from '@/components/citizen/OfflineOutboxModal'
 import { Button } from '@/components/ui/button'
+import { subscribeOfflineQueueChanges } from '@/utils/offlineSyncQueue'
 import { getSavedComplaintDrafts } from '@/utils/idbOfflineDrafts'
 
-export default function OfflineBanner({ userId = null }) {
+export default function OfflineBanner({ userId, queuedCount = 0, onSyncNow }) {
   const [isOnline, setIsOnline] = useState(
     typeof navigator !== 'undefined' ? navigator.onLine : true
   )
+  const [outboxOpen, setOutboxOpen] = useState(false)
+  const { t } = useLanguage()
+
   const [queuedCount, setQueuedCount] = useState(0)
   const [draftCount, setDraftCount] = useState(0)
   const [outboxOpen, setOutboxOpen] = useState(false)
   const { t } = useLanguage()
 
-  const activeUid = userId ?? auth?.currentUser?.uid ?? null
+  const [draftCount, setDraftCount] = useState(0)
 
-  const refreshQueueCount = useCallback(async () => {
-    try {
-      const [items, drafts] = await Promise.all([getQueuedSubmissions(activeUid), getSavedComplaintDrafts(activeUid)])
-      setQueuedCount(items.length)
-      setDraftCount(drafts.length)
-    } catch {
-      setQueuedCount(0)
-      setDraftCount(0)
+  useEffect(() => {
+    if (!userId) return
+    let active = true
+    const refreshDrafts = async () => {
+      try {
+        const drafts = await getSavedComplaintDrafts(userId)
+        if (active) setDraftCount(drafts.length)
+      } catch {
+        if (active) setDraftCount(0)
+      }
     }
-  }, [activeUid])
+    const unsubscribe = subscribeOfflineQueueChanges(refreshDrafts)
+    refreshDrafts()
+    return () => {
+      active = false
+      unsubscribe()
+    }
+  }, [userId])
 
   useEffect(() => {
     const handleOnline = () => setIsOnline(true)
@@ -40,21 +46,11 @@ export default function OfflineBanner({ userId = null }) {
     window.addEventListener('online', handleOnline)
     window.addEventListener('offline', handleOffline)
 
-    refreshQueueCount()
-    const unsubscribeQueue = subscribeOfflineQueueChanges(refreshQueueCount)
-
     return () => {
       window.removeEventListener('online', handleOnline)
       window.removeEventListener('offline', handleOffline)
-      unsubscribeQueue()
     }
-  }, [refreshQueueCount])
-
-  const triggerManualSync = async () => {
-    if (typeof navigator !== 'undefined' && navigator.onLine) {
-      window.dispatchEvent(new Event('online'))
-    }
-  }
+  }, [])
 
   if (isOnline && queuedCount === 0 && draftCount === 0 && !outboxOpen) return null
 
@@ -111,7 +107,7 @@ export default function OfflineBanner({ userId = null }) {
               type="button"
               size="sm"
               variant="ghost"
-              onClick={triggerManualSync}
+              onClick={() => onSyncNow({ forceAll: true })}
               className="h-6 px-2 text-xs gap-1"
             >
               <RefreshCw className="h-3 w-3" /> Sync Now
@@ -123,9 +119,9 @@ export default function OfflineBanner({ userId = null }) {
       <OfflineOutboxModal
         open={outboxOpen}
         onOpenChange={setOutboxOpen}
-        userId={activeUid}
+        userId={userId}
         isOnline={isOnline}
-        onSyncNow={triggerManualSync}
+        onSyncNow={onSyncNow}
       />
     </>
   )

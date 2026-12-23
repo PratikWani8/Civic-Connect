@@ -1,6 +1,8 @@
 
+import { listAll, ref, uploadBytes, uploadBytesResumable, getBytes, getDownloadURL, deleteObject } from 'firebase/storage'
 import { ref, uploadBytes, uploadBytesResumable, getBytes, getDownloadURL, deleteObject, listAll } from 'firebase/storage'
 import { storage } from './services'
+import { compressImage } from '@/utils/imageCompression'
 
 export const MAX_PHOTO_SIZE_BYTES = 5 * 1024 * 1024 // 5MB
 export const ALLOWED_PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/jpg']
@@ -173,6 +175,16 @@ async function createFileSha256(file) {
     throw new Error('Secure file integrity verification is unavailable in this browser.')
   }
 
+  const fileBytes = Object.prototype.toString.call(file) === '[object ArrayBuffer]'
+    ? new Uint8Array(file)
+    : ArrayBuffer.isView(file)
+    ? new Uint8Array(file.buffer, file.byteOffset, file.byteLength)
+    : new Uint8Array(typeof file.arrayBuffer === 'function' ? await file.arrayBuffer() : await new Promise((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(reader.result)
+        reader.onerror = () => reject(reader.error)
+        reader.readAsArrayBuffer(file)
+      }))
   const rawBuffer =
     file instanceof Uint8Array
       ? file
@@ -188,10 +200,11 @@ async function createFileSha256(file) {
     .join('')
 }
 
-function uploadFileResumably(storageRef, file, onProgress) {
+function uploadFileResumably(storageRef, file, onProgress, complaintId, contentHash) {
   return new Promise((resolve, reject) => {
     const task = uploadBytesResumable(storageRef, file, {
       contentType: resolveImageContentType(file),
+      customMetadata: { complaintId, contentHash, uploadedAt: new Date().toISOString() },
     })
 
     task.on(
@@ -279,16 +292,20 @@ export async function uploadComplaintPhoto(
   file,
   complaintId,
   customStorage = storage,
+  progressOrAttempt
+) {
+  const onProgress = typeof progressOrAttempt === 'function' ? progressOrAttempt : undefined
+  const attemptId = typeof progressOrAttempt === 'string' ? progressOrAttempt : null
   onProgressOrAttemptId,
   attemptIdArg = ''
 ) {
-  const onProgress = typeof onProgressOrAttemptId === 'function' ? onProgressOrAttemptId : undefined
-  const attemptId = typeof onProgressOrAttemptId === 'string' ? onProgressOrAttemptId : attemptIdArg
+  const onProgress = typeof progressOrAttempt === 'function' ? progressOrAttempt : undefined
+  const attemptId = typeof progressOrAttempt === 'string' ? progressOrAttempt : attemptIdArg
   if (!complaintId) {
     throw new Error('A valid complaint ID is required for photo upload.')
   }
 
-  const validation = await validateComplaintPhotoIntegrity(file)
+  const validation = validateComplaintPhoto(file)
   if (!validation.valid) {
     throw new Error(validation.error)
   }
@@ -316,7 +333,7 @@ export async function uploadComplaintPhoto(
     const sha256 = await createFileSha256(file)
     const storageRef = ref(customStorage, storagePath)
 
-    await uploadFileResumably(storageRef, file, onProgress)
+    await uploadFileResumably(storageRef, file, onProgress, complaintId, sha256)
 
     const uploadedBytes = await getBytes(storageRef)
     const uploadedSha256 = await createFileSha256(uploadedBytes)
@@ -762,49 +779,8 @@ export async function uploadDisputeAudio(
 /**
  * Compresses an image file client-side via <canvas> before uploading to Firebase Cloud Storage.
  */
-export async function compressImageForWorker(file, { maxWidth = 1280, quality = 0.78 } = {}) {
-  if (!file || typeof document === 'undefined' || typeof Image === 'undefined') {
-    return file
-  }
-
-  return new Promise((resolve) => {
-    const reader = new FileReader()
-    reader.onload = () => {
-      const img = new Image()
-      img.onload = () => {
-        const scale = img.width > maxWidth ? maxWidth / img.width : 1
-        const width = Math.max(1, Math.round(img.width * scale))
-        const height = Math.max(1, Math.round(img.height * scale))
-        const canvas = document.createElement('canvas')
-        canvas.width = width
-        canvas.height = height
-        const ctx = canvas.getContext('2d')
-        if (!ctx) {
-          resolve(file)
-          return
-        }
-        ctx.drawImage(img, 0, 0, width, height)
-        canvas.toBlob(
-          (blob) => {
-            if (!blob) {
-              resolve(file)
-              return
-            }
-            const compressed = new File([blob], file.name || 'proof.jpg', {
-              type: 'image/jpeg',
-            })
-            resolve(compressed)
-          },
-          'image/jpeg',
-          quality
-        )
-      }
-      img.onerror = () => resolve(file)
-      img.src = reader.result
-    }
-    reader.onerror = () => resolve(file)
-    reader.readAsDataURL(file)
-  })
+export function compressImageForWorker(file, { maxWidth = 1280, quality = 0.78 } = {}) {
+  return compressImage(file, { maxWidth, quality, defaultFilename: 'proof.jpg' })
 }
 
 /**

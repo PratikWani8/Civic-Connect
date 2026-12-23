@@ -10,6 +10,7 @@ import { PageHeader } from '@/components/common/PageHeader'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { PreferenceSwitch } from '@/components/ui/switch'
 import {
   Card,
   CardContent,
@@ -37,41 +38,6 @@ import { useLanguage } from '@/contexts/LanguageContext'
 import { sanitizeText } from '@/utils/sanitize'
 import toast from 'react-hot-toast'
 
-function PreferenceSwitch({
-  label,
-  checked,
-  onChange,
-  disabled = false,
-}) {
-  return (
-    <label className="inline-flex cursor-pointer items-center">
-      <input
-        type="checkbox"
-        role="switch"
-        aria-label={label}
-        checked={checked}
-        onChange={(e) => onChange(e.target.checked)}
-        disabled={disabled}
-        className="sr-only peer"
-      />
-
-      <span
-        aria-hidden="true"
-        className={`relative h-6 w-11 rounded-full transition-colors
-          peer-focus-visible:outline peer-focus-visible:outline-2
-          peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary-600
-          peer-disabled:cursor-not-allowed peer-disabled:opacity-50
-          ${checked ? 'bg-primary-600' : 'bg-gray-300 dark:bg-gray-600'}`}
-      >
-        <span
-          className={`absolute left-1 top-1 h-4 w-4 rounded-full bg-white transition-transform
-            ${checked ? 'translate-x-5' : 'translate-x-0'}`}
-        />
-      </span>
-    </label>
-  )
-}
-
 export function ProfilePage() {
   const { user, updateUserProfile } = useAuth()
   const { t } = useLanguage()
@@ -80,9 +46,12 @@ export function ProfilePage() {
   const [email] = useState(user?.email || '')
   const [phone, setPhone] = useState('')
   const [address, setAddress] = useState('')
-  const [photoURL, setPhotoURL] = useState(user?.photoURL || '')
-  const [previewUrl, setPreviewUrl] = useState(null)
-  const [uploadingPhoto, setUploadingPhoto] = useState(false)
+  const [baseline, setBaseline] = useState({
+    name: user?.name || '',
+    phone: '',
+    address: '',
+  })
+  const [errors, setErrors] = useState({})
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const fileInputRef = useRef(null)
@@ -144,11 +113,18 @@ export function ProfilePage() {
         if (cancelled || !snap.exists()) return
 
         const data = snap.data()
+        const loadedName = data.name || user?.name || ''
+        const loadedPhone = data.phone || ''
+        const loadedAddress = data.address || ''
 
         if (data.name) setName(data.name)
-        setPhone(data.phone || '')
-        setAddress(data.address || '')
-        if (data.photoURL) setPhotoURL(data.photoURL)
+        setPhone(loadedPhone)
+        setAddress(loadedAddress)
+        setBaseline({
+          name: loadedName,
+          phone: loadedPhone,
+          address: loadedAddress,
+        })
       })
       .catch((err) => {
         console.error('Profile load error:', err)
@@ -161,7 +137,7 @@ export function ProfilePage() {
     return () => {
       cancelled = true
     }
-  }, [user?.uid, t])
+  }, [user?.uid, user?.name, t])
 
   // Load the user's saved notification preferences.
   useEffect(() => {
@@ -191,7 +167,7 @@ export function ProfilePage() {
     return () => {
       cancelled = true
     }
-  }, [user?.uid, t])
+  }, [user?.uid, user?.name, t])
 
   // Save sound and email digest preferences.
   const handlePreferenceChange = async (key, value) => {
@@ -322,6 +298,26 @@ export function ProfilePage() {
     }
   }
 
+  const isDirty =
+    name !== baseline.name ||
+    phone !== baseline.phone ||
+    address !== baseline.address
+
+  const handleNameChange = (value) => {
+    setName(value)
+    if (errors.name && sanitizeText(value)) {
+      setErrors((prev) => ({ ...prev, name: undefined }))
+    }
+  }
+
+  const handlePhoneChange = (value) => {
+    setPhone(value)
+    const clean = sanitizeText(value)
+    if (errors.phone && (!clean || /^[\d\s()+.-]{7,20}$/.test(clean))) {
+      setErrors((prev) => ({ ...prev, phone: undefined }))
+    }
+  }
+
   const handleSave = async (e) => {
     e.preventDefault()
 
@@ -331,16 +327,23 @@ export function ProfilePage() {
     const cleanPhone = sanitizeText(phone)
     const cleanAddress = sanitizeText(address)
 
+    const nextErrors = {}
+
     if (!cleanName) {
-      toast.error(t('profileEnterName'))
-      return
+      nextErrors.name = t('profileEnterName')
     }
 
     if (cleanPhone && !/^[\d\s()+.-]{7,20}$/.test(cleanPhone)) {
-      toast.error(t('profileInvalidPhone'))
+      nextErrors.phone = t('profileInvalidPhone')
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setErrors(nextErrors)
+      toast.error(nextErrors.name || nextErrors.phone)
       return
     }
 
+    setErrors({})
     setSaving(true)
 
     try {
@@ -351,6 +354,13 @@ export function ProfilePage() {
       })
 
       setName(cleanName)
+      setPhone(cleanPhone)
+      setAddress(cleanAddress)
+      setBaseline({
+        name: cleanName,
+        phone: cleanPhone,
+        address: cleanAddress,
+      })
       toast.success(t('profileUpdated'))
     } catch (err) {
       console.error('Profile save error:', err)
@@ -570,8 +580,16 @@ export function ProfilePage() {
         </Card>
         {/* Personal Information Form Card */}
         <Card>
-          <CardHeader>
+          <CardHeader className="flex flex-row items-center justify-between gap-2">
             <CardTitle>{t('profilePersonalInformation')}</CardTitle>
+            {isDirty && (
+              <span
+                role="status"
+                className="text-xs font-medium text-amber-700 dark:text-amber-400"
+              >
+                Unsaved changes
+              </span>
+            )}
           </CardHeader>
 
           <CardContent>
@@ -581,9 +599,20 @@ export function ProfilePage() {
                 <Input
                   id="fullName"
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  onChange={(e) => handleNameChange(e.target.value)}
                   disabled={loading}
+                  aria-invalid={errors.name ? 'true' : undefined}
+                  aria-describedby={errors.name ? 'fullName-error' : undefined}
                 />
+                {errors.name && (
+                  <p
+                    id="fullName-error"
+                    role="alert"
+                    className="text-xs text-red-600 dark:text-red-400"
+                  >
+                    {errors.name}
+                  </p>
+                )}
               </div>
 
               <div className="space-y-2">
@@ -604,9 +633,20 @@ export function ProfilePage() {
                   id="phone"
                   placeholder={t('profilePhonePlaceholder')}
                   value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
+                  onChange={(e) => handlePhoneChange(e.target.value)}
                   disabled={loading}
+                  aria-invalid={errors.phone ? 'true' : undefined}
+                  aria-describedby={errors.phone ? 'phone-error' : undefined}
                 />
+                {errors.phone && (
+                  <p
+                    id="phone-error"
+                    role="alert"
+                    className="text-xs text-red-600 dark:text-red-400"
+                  >
+                    {errors.phone}
+                  </p>
+                )}
               </div>
 
               <div className="space-y-2">

@@ -40,7 +40,7 @@ function getStatusCounterField(status) {
  * Atomically increments `stats/global` counters inside a Firestore transaction or WriteBatch
  * when a new complaint is created.
  */
-export function stageGlobalStatsCreate(writer, complaint = {}, customDb = db) {
+export function stageGlobalStatsCreate(writer, complaint = {}, customDb = db, issueId) {
   if (!writer) return
   const statsRef = doc(customDb, 'stats', 'global')
   const categoryKey = sanitizeStatKey(complaint.category, 'Other')
@@ -51,7 +51,8 @@ export function stageGlobalStatsCreate(writer, complaint = {}, customDb = db) {
     totalCount: increment(1),
     [statusField]: increment(1),
     ...(ACTIVE_STATUS_SET.has(status) ? { activeCount: increment(1) } : {}),
-    [`categories.${categoryKey}`]: increment(1),
+    categories: { [categoryKey]: increment(1) },
+    ...(issueId ? { lastCreatedIssueId: issueId } : {}),
     updatedAt: serverTimestamp(),
   }
 

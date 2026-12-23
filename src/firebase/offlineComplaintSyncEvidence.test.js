@@ -26,11 +26,12 @@ vi.mock('firebase/firestore', () => ({
     if (runtime.deny) throw Object.assign(new Error('denied'), { code: 'permission-denied' })
     return runtime.store.runTransaction(...args)
   },
+  increment: n => n,
   Timestamp: { fromDate: date => ({ seconds: Math.floor(date.getTime() / 1000) }) },
   serverTimestamp: () => 'server-time',
 }))
 
-const complaint = { localId: 'local-1', userId: 'owner-1', title: 'Lamp', category: 'Lights' }
+const complaint = { localId: 'local-1', userId: 'owner-1', title: 'Lamp', address: 'Market', description: 'Broken', category: 'Lights' }
 const issue = 'issues/local-1'
 const receipt = 'users/owner-1/offlineComplaintReceipts/local-1'
 const session = { uid: 'owner-1' }

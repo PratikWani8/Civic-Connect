@@ -8,8 +8,32 @@ import {
 } from '@/utils/voiceTranslation'
 
 const MAX_DURATION = 60
+const MAX_AUDIO_PAYLOAD_BYTES = 10 * 1024 * 1024 // 10 MB client-side payload limit
 const BAR_COUNT = 32
 const DEFAULT_BAR_HEIGHT = 8
+const ALLOWED_AUDIO_BASE_TYPES = new Set([
+  'audio/webm',
+  'audio/ogg',
+  'audio/mp4',
+])
+
+function normalizeMimeType(mimeType) {
+  if (typeof mimeType !== 'string') return ''
+  return mimeType.trim().toLowerCase().split(';')[0].trim()
+}
+
+function isSupportedAudioMimeType(mimeType) {
+  const normalized = normalizeMimeType(mimeType)
+  return Boolean(normalized) && ALLOWED_AUDIO_BASE_TYPES.has(normalized)
+}
+
+function logValidationTelemetry(category) {
+  try {
+    console.warn('[VoiceRecorder] Validation failed:', { category })
+  } catch {
+    // Telemetry must never block validation or error handling
+  }
+}
 
 function getSupportedMimeType() {
   if (typeof MediaRecorder === 'undefined') return ''
@@ -374,8 +398,27 @@ export default function VoiceRecorder({ onRecordingComplete, onTranscriptChange,
           setStatus('idle')
           resetBarHeights()
           setError(t('noAudioRecorded'))
+          logValidationTelemetry('empty_audio_payload')
           return
         }
+
+        if (!isSupportedAudioMimeType(blob.type)) {
+          setStatus('idle')
+          resetBarHeights()
+          setError('Unsupported audio format. Please try recording again.')
+          logValidationTelemetry('unsupported_audio_mime_type')
+          return
+        }
+
+        if (blob.size > MAX_AUDIO_PAYLOAD_BYTES) {
+          setStatus('idle')
+          resetBarHeights()
+          setError('Recording exceeds the 10 MB size limit. Please record a shorter message.')
+          logValidationTelemetry('audio_payload_too_large')
+          return
+        }
+
+        setError('')
 
         const url = URL.createObjectURL(blob)
 

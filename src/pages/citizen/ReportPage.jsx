@@ -1,33 +1,28 @@
+ feat/437-smart-department-auto-routing
+﻿import { useState, useEffect, useCallback, useRef } from 'react'
+import { useNavigate, Link } from 'react-router-dom'
+
 
 import { enqueueOfflineSubmission } from '@/utils/offlineSyncQueue'
+import { prepareComplaint, submitOnlineComplaint } from '@/firebase/complaintSubmission'
 import { saveComplaintDraft, getSavedComplaintDrafts, removeOfflineDraftWithIdb } from '@/utils/idbOfflineDrafts'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useNavigate, useSearchParams, Link } from 'react-router-dom'
+
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   MapPin, Send, AlertTriangle, ExternalLink, ThumbsUp, Check,
   Loader2, Clock, Camera, Trash2, X, Save,
 } from 'lucide-react'
 import {
-  collection, doc, getDocFromServer, runTransaction, serverTimestamp, query, where, getDocs,
+  collection, query, where, getDocs,
 } from 'firebase/firestore'
-import { db, ensureAppCheckToken } from '@/firebase/services'
-import { computeSlaDeadlineTimestamp, getSlaHoursForCategory } from '@/config/slaRules'
-import { assertReportCooldownElapsed, writeReportRateLimit } from '@/firebase/reportRateLimit'
+import { db } from '@/firebase/services'
 import { endorseComplaint, toggleUpvote } from '@/firebase/endorseComplaint'
-import { allocateComplaintId, getDisplayId } from '@/firebase/complaintId'
-import { addNotificationToBatch } from '@/firebase/notifications'
-import { addComplaintEventToBatch } from '@/firebase/complaintEvents'
-import { stageGlobalStatsCreate } from '@/firebase/globalStats'
-import {
-  validateComplaintPhoto,
-  uploadComplaintPhoto,
-  uploadComplaintAudio,
-  deleteComplaintEvidence,
-} from '@/firebase/storage'
+import { getDisplayId } from '@/firebase/complaintId'
+import { validateComplaintPhoto } from '@/firebase/storage'
 import VoiceRecorder from '@/components/citizen/VoiceRecorder'
 import { buildBilingualComplaintFields } from '@/utils/voiceTranslation'
-import { translateComplaint } from '@/firebase/translation'
 import { AITriageCard } from '@/components/citizen/AITriageCard'
 import { analyzeComplaintPhoto } from '@/utils/aiTriage'
 import {
@@ -52,12 +47,10 @@ import {
   parseCoordinates,
   findWardForCoordinates,
   queryNearbyActiveIssues,
-  encodeGeohash,
-  getGeohashPrefixes,
 } from '@/utils/geo'
 import { ComplaintLocationMap } from '@/components/common/ComplaintLocationMap'
-import { sanitizeText, sanitizeMarkdown } from '@/utils/sanitize'
 import toast from 'react-hot-toast'
+import { recommendDepartment } from '@/utils/departmentRouting'
 
 const categories = [
   'Potholes & Road Damage',
@@ -647,12 +640,8 @@ export function ReportPage() {
       return
     }
 
-    const cleanTitle = sanitizeText(title)
-    const cleanDescription = sanitizeMarkdown(description)
-const cleanAddress = sanitizeText(address)
-    const cleanCategory = sanitizeText(category)
-
-    if (!cleanCategory || !cleanTitle || !cleanDescription || !cleanAddress) {
+    const fields = prepareComplaint({ title, description, address, category })
+    if (!fields) {
       toast.error(t('fillRequiredFields'))
       return
     }
@@ -686,6 +675,9 @@ const cleanAddress = sanitizeText(address)
     setSubmitting(true)
 
     try {
+      if (photoFile) {
+        const validation = validateComplaintPhoto(photoFile)
+        if (!validation.valid) throw new Error(validation.error)
       if (!navigator.onLine) {
         if (photoFile) {
           const photoValidation = validateComplaintPhoto(photoFile)
@@ -761,16 +753,34 @@ const cleanAddress = sanitizeText(address)
         translatedLanguage: 'en',
         provider: null,
       }
-
-      try {
-        translationResult = await translateComplaint({
-          title: cleanTitle,
-          description: cleanDescription,
-          sourceLanguage,
-          targetLanguage: 'en',
-        })
-      } catch (translationError) {
-        console.warn('Translation skipped; saving original complaint.', translationError)
+      const complaint = {
+        ...fields,
+        wardId: resolvedJurisdiction?.wardId || null,
+        ward: resolvedJurisdiction?.wardId || null,
+        wardName: resolvedJurisdiction?.wardName || null,
+        zoneName: resolvedJurisdiction?.zoneName || null,
+        jurisdictionMeta: resolvedJurisdiction || null,
+        sourceLanguage,
+        latitude: hasLatitude ? lat : null,
+        longitude: hasLongitude ? lng : null,
+        userId: user.uid,
+        photoFile: photoFile || null,
+        audioBlob: voiceNote?.blob || null,
+        audioDuration: voiceNote?.durationSeconds ?? null,
+        audioMimeType: voiceNote?.contentType || null,
+        transcript: voiceNote?.transcript || null,
+        speechLanguage: voiceNote?.speechLanguage || null,
+        severity: triageSeverity || 'Medium',
+        priority: triageSeverity || 'Medium',
+        aiTriage: aiTriageResult ? {
+          category: aiTriageResult.category,
+          department: aiTriageResult.department,
+          confidence: aiTriageResult.confidence,
+          severity: aiTriageResult.severity,
+          source: aiTriageResult.source,
+          suggestedTitle: aiTriageResult.suggestedTitle,
+          suggestedDescription: aiTriageResult.suggestedDescription,
+        } : null,
       }
 
       const rateLimitRef = doc(db, 'reportRateLimits', user.uid)
@@ -780,6 +790,42 @@ const cleanAddress = sanitizeText(address)
       )
 
       const issueRef = doc(collection(db, 'issues'))
+ feat/437-smart-department-auto-routing
+      batch.set(issueRef, {
+        complaintId,
+        title,
+        description,
+        category,
+        address,
+        latitude: latitude ? parseFloat(latitude) : null,
+        longitude: longitude ? parseFloat(longitude) : null,
+        status: 'Pending',
+        department: recommendDepartment(category, description),
+        reportedBy: user.uid,
+        imageUrl: imageUrl || null,
+        photos: photos || [],
+        endorsedBy: [],
+        endorsementCount: 0,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+      addComplaintEventToBatch(batch, issueRef.id, {
+        actorUid: user.uid,
+        action: 'Complaint submitted',
+        previousStatus: null,
+        newStatus: 'Pending',
+        remarks: description || 'Complaint submitted',
+      })
+      addNotificationToBatch(batch, {
+        recipientRole: 'admin',
+        senderUid: user.uid,
+        issueId: complaintId,
+        type: 'new_complaint',
+        title: 'New Complaint Submitted',
+        message: 'A citizen has submitted a new complaint.',
+      })
+      await batch.commit()
+
       const attachmentId = issueRef.id
       const uploadedArtifacts = []
       let photoUpload = null
@@ -923,6 +969,7 @@ const cleanAddress = sanitizeText(address)
             remarks: description || 'Complaint submitted',
           })
 
+
           addNotificationToBatch(transaction, {
             recipientRole: 'admin',
             senderUid: user.uid,
@@ -936,22 +983,17 @@ const cleanAddress = sanitizeText(address)
         if (uploadedArtifacts.length > 0) {
           await deleteComplaintEvidence(uploadedArtifacts)
         }
-        throw commitError
       }
+      recordSubmissionTimestamp(user.uid, Date.now())
 
       if (editingDraftId) await removeOfflineDraftWithIdb(editingDraftId)
       setEditingDraftId(null)
       recordSubmissionTimestamp(user?.uid, Date.now())
       setCooldownRemaining(COOLDOWN_SECONDS)
-      isSubmittingRef.current = false
-      setSubmitting(false)
-
-      navigate('/complaint-confirmation', {
-        state: { complaintId, issueId: issueRef.id, title },
-      })
     } catch (err) {
       console.error('Complaint submission failed:', err)
       toast.error(err?.message || t('complaintSubmissionFailed'))
+    } finally {
       isSubmittingRef.current = false
       setSubmitting(false)
     }
@@ -1663,8 +1705,13 @@ const cleanAddress = sanitizeText(address)
                           }}
                         >
                           {hasAcknowledgedDuplicate
+ feat/437-smart-department-auto-routing
+                            ? 'âœ“ Confirmed (Proceed below)'
+                            : 'Proceed with New Complaint anyway'}
+
                             ? t('confirmedProceed')
                             : t('proceedWithNewComplaint')}
+
                         </Button>
                       </div>
                     </motion.aside>
@@ -1750,3 +1797,4 @@ const cleanAddress = sanitizeText(address)
     </div>
   )
 }
+

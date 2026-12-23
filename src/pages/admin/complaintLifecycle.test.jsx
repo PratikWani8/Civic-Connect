@@ -53,7 +53,6 @@ vi.mock('firebase/firestore', () => ({
   query: (col) => col,
   where: () => ({}),
   limit: () => ({}),
-  increment: (n) => n,
   getDocs: async () => ({ empty: true, docs: [] }),
   addDoc: async (key, data) => {
     if (runtime.store.failCommit) throw runtime.store.failCommit
@@ -70,7 +69,10 @@ vi.mock('firebase/firestore', () => ({
   updateDoc: async (key, data) => runtime.store.write(key, { ...runtime.store.read(key), ...data }),
   onSnapshot: (_ref, callback) => {
     if (_ref === 'issues') callback({ docs: [] })
-    else runtime.listeners.push(callback)
+    else {
+      runtime.listeners.push(callback)
+      if (_ref === 'issues/legacy/events') runtime.eventListener = callback
+    }
     return vi.fn()
   },
   getDoc: async () => ({ exists: () => false }),
@@ -159,10 +161,6 @@ function setup(action) {
     runtime.listeners.at(-1)(snapshot(original))
 
     if (action.open) {
-      const tree = instance.render()
-      const trigger = action.label === 'rejection'
-        ? buttons(tree, action.open)[0]
-        : nodes(tree).find(node => node.props?.['data-testid'] === action.open)
       const trigger = nodes(instance.render()).find(
         node =>
           node.props?.['data-testid'] === action.open ||
@@ -355,7 +353,6 @@ for (const action of actions) {
     })
     expect(runtime.store.read(path).auditChainHeadHash).toMatch(/^[0-9a-f]{64}$/)
     const expectedNotices = [expect.objectContaining({
-    expect(notices()[0]).toEqual({
       title: action.title, type: 'status_update', issueId: ui.original.complaintId,
       recipientUid: action.label === 'reopening' ? null : 'citizen-1',
       recipientRole: action.label === 'reopening' ? 'admin' : 'citizen',
@@ -373,7 +370,6 @@ for (const action of actions) {
       }))
     }
     expect(notices()).toEqual(expectedNotices)
-    })
     expect(toast.success).toHaveBeenCalledOnce()
     if (action.reason) expect(dialog(ui.instance.render(), action)).toBeUndefined()
   })
@@ -495,8 +491,7 @@ describe('Issue #220: Admin Complaint Details Audit Timeline Integration', () =>
     runtime.store = createTransactionStore({ [path]: original })
     const instance = mount(AdminComplaintDetailsPage)
 
-    // Workload listener is registered first, then events, then complaint doc
-    const eventListener = runtime.listeners[1]
+    const eventListener = runtime.eventListener
     const complaintListener = runtime.listeners.at(-1)
 
     complaintListener(snapshot(original))

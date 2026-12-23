@@ -14,6 +14,7 @@ import { db } from '@/firebase/services'
 import { useLanguage } from '@/contexts/LanguageContext'
 import { PageHeader } from '@/components/common/PageHeader'
 import { Card, CardContent } from '@/components/ui/card'
+import { NotificationList } from '@/components/notifications/NotificationList'
 import { formatRelativeTime } from '@/utils/relativeTime'
 import { useAuth } from '@/hooks/useAuth'
 import {
@@ -154,62 +155,27 @@ export function AdminNotificationsPage() {
           </CardContent>
         </Card>
       ) : (
-        <div className="space-y-3">
-          {notifications.map((n) => (
-            <div
-              key={n.id}
-              onClick={() => handleNotificationClick(n)}
-              className={`flex items-start gap-4 p-4 rounded-xl border transition-colors cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-800/50 ${
-                !n.read
-                  ? 'bg-primary-50/50 dark:bg-primary-900/10 border-primary-200 dark:border-primary-800'
-                  : 'bg-white dark:bg-gray-900 border-gray-200 dark:border-gray-800'
-              }`}
-            >
-              <span className="text-xl shrink-0 mt-0.5" aria-hidden="true">
-                🔔
-              </span>
-
-              <div className="min-w-0 flex-1">
-                <div className="flex items-start justify-between gap-2">
-                  <p
-                    className={`text-sm font-medium ${
-                      !n.read
-                        ? 'text-gray-900 dark:text-white'
-                        : 'text-gray-700 dark:text-gray-300'
-                    }`}
-                  >
-                    {n.title}
-                  </p>
-
-                  <span className="text-xs text-gray-400 dark:text-gray-500 shrink-0 whitespace-nowrap">
-                    {formatRelativeTime(n.createdAt)}
-                  </span>
-                </div>
-
-                <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                  {n.message}
+        <NotificationList
+          notifications={notifications}
+          onItemClick={handleNotificationClick}
+          renderActions={(n) =>
+            (['high', 'critical'].includes(n.priority) || ['emergency', 'sla_escalation'].includes(n.type)) ? (
+              n.acknowledgedAt ? (
+                <p className="mt-2 text-xs text-green-700 dark:text-green-400">
+                  Acknowledged by you {formatRelativeTime(n.acknowledgedAt)}
                 </p>
-
-                {n.issueId && (
-                  <p className="text-xs font-mono text-primary-600 dark:text-primary-400 mt-1">
-                    {n.issueId}
-                  </p>
-                )}
-                {(['high', 'critical'].includes(n.priority) || ['emergency', 'sla_escalation'].includes(n.type)) && (
-                  n.acknowledgedAt ? (
-                    <p className="mt-2 text-xs text-green-700 dark:text-green-400">
-                      Acknowledged by you {formatRelativeTime(n.acknowledgedAt)}
-                    </p>
-                  ) : (
-                    <button type="button" onClick={(event) => handleAcknowledge(event, n.id)} className="mt-2 rounded-md bg-primary-600 px-3 py-1 text-xs font-medium text-white hover:bg-primary-700">
-                      Acknowledge
-                    </button>
-                  )
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={(event) => handleAcknowledge(event, n.id)}
+                  className="mt-2 rounded-md bg-primary-600 px-3 py-1 text-xs font-medium text-white hover:bg-primary-700"
+                >
+                  Acknowledge
+                </button>
+              )
+            ) : null
+          }
+        />
       )}
     </div>
   )

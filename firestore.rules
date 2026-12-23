@@ -154,6 +154,37 @@ service cloud.firestore {
     match /reportRateLimits/{userId} {
       allow get: if isAuthenticated() && request.auth.uid == userId;
       allow create: if isAuthenticated() &&
+ feat/435-resolution-feedback
+                    request.resource.data.reportedBy == request.auth.uid &&
+                    request.resource.data.status == 'Pending';
+      allow update: if isAdmin() ||
+        (
+          isAuthenticated() &&
+          resource.data.reportedBy == request.auth.uid &&
+          resource.data.status == 'Pending' &&
+          request.resource.data.status == 'Pending'
+        ) ||
+        (
+          isAuthenticated() &&
+          resource.data.reportedBy == request.auth.uid &&
+          resource.data.status == 'Resolved' &&
+          !('feedback' in resource.data) &&
+          request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['feedback', 'updatedAt']) &&
+          request.resource.data.feedback.keys()
+            .hasAll(['rating', 'comment', 'submittedBy', 'submittedAt']) &&
+          request.resource.data.feedback.keys()
+            .hasOnly(['rating', 'comment', 'submittedBy', 'submittedAt']) &&
+          request.resource.data.feedback.rating is int &&
+          request.resource.data.feedback.rating >= 1 &&
+          request.resource.data.feedback.rating <= 5 &&
+          request.resource.data.feedback.comment is string &&
+          request.resource.data.feedback.comment.size() <= 2000 &&
+          request.resource.data.feedback.submittedBy == request.auth.uid &&
+          request.resource.data.feedback.submittedAt is timestamp
+        );
+      allow delete: if isAuthenticated() && resource.data.reportedBy == request.auth.uid &&
+
                     request.auth.uid == userId &&
                     request.resource.data.keys().hasOnly(['lastSubmittedAt']) &&
                     request.resource.data.lastSubmittedAt == request.time;
@@ -170,6 +201,31 @@ service cloud.firestore {
     // Complaints & Grievances (/issues/{issueId})
     // ---------------------------------------------------------------------
 
+    match /stats/global {
+      // Only count a new issue created by this reporter in the same commit.
+      function countsNewIssue(previous) {
+        let data = request.resource.data;
+        let id = data.lastCreatedIssueId;
+        let path = /databases/$(database)/documents/issues/$(id);
+        let issue = getAfter(path).data;
+        let category = issue.category.replace('[.~*/\\[\\]]', '_');
+        let oldCounts = previous.get('categories', {});
+        return id is string && id.matches('^[^/]+$') && !exists(path) &&
+               issue.reportedBy == request.auth.uid && issue.createdAt == request.time &&
+               data.diff(previous).affectedKeys().hasOnly([
+                 'totalCount', 'pendingCount', 'activeCount', 'categories', 'lastCreatedIssueId', 'updatedAt'
+               ]) &&
+               data.totalCount == previous.get('totalCount', 0) + 1 &&
+               data.pendingCount == previous.get('pendingCount', 0) + 1 &&
+               data.activeCount == previous.get('activeCount', 0) + 1 &&
+               data.categories.diff(oldCounts).affectedKeys().hasOnly([category]) &&
+               data.categories[category] == oldCounts.get(category, 0) + 1 &&
+               data.updatedAt == request.time;
+      }
+      allow create: if isAuthenticated() && countsNewIssue({});
+      allow update: if isAuthenticated() && countsNewIssue(resource.data);
+    }
+
     match /issues/{issueId} {
       function hasValidReportRateLimit() {
         let rateLimitPath = /databases/$(database)/documents/reportRateLimits/$(request.auth.uid);
@@ -178,6 +234,29 @@ service cloud.firestore {
                (!exists(rateLimitPath) ||
                  (get(rateLimitPath).data.get('lastSubmittedAt', null) is timestamp &&
                   get(rateLimitPath).data.lastSubmittedAt + duration.value(60, 's') <= request.time));
+      }
+      function validSubmissionMetadata(data) {
+        let hours = data.category == 'Potholes & Road Damage' ? 168 :
+          (data.category in ['Streetlight Issues', 'Water Leakage', 'Noise Pollution', 'Traffic Issues'] ? 24 : 48);
+        return data.get('originalTitle', data.title) == data.title &&
+               data.get('originalDescription', data.description) == data.description &&
+               isOptionalString(data.get('sourceLanguage', null), 50) &&
+               isOptionalString(data.get('detectedLanguage', null), 50) &&
+               isOptionalString(data.get('translatedLanguage', null), 50) &&
+               isOptionalString(data.get('translationStatus', null), 50) &&
+               isOptionalString(data.get('translationProvider', null), 100) &&
+               isOptionalString(data.get('translatedTitle', null), 500) &&
+               isOptionalString(data.get('translatedDescription', null), 5000) &&
+               isOptionalString(data.get('localReceiptId', null), 100) &&
+               isOptionalString(data.get('geohash', null), 7) &&
+               data.get('geohashPrefixes', []) is list &&
+               data.get('geohashPrefixes', []).size() <= 4 &&
+               data.get('isEscalated', false) == false &&
+               (!data.keys().hasAny(['slaDeadline', 'slaTargetHours']) ||
+                 (data.slaTargetHours == hours &&
+                  data.slaDeadline is timestamp &&
+                  data.slaDeadline >= request.time + duration.value(hours * 60 - 5, 'm') &&
+                  data.slaDeadline <= request.time + duration.value(hours * 60 + 5, 'm')));
       }
       function isValidComplaintCreate() {
         let data = request.resource.data;
@@ -189,12 +268,16 @@ service cloud.firestore {
           'upvotedBy', 'upvotesCount', 'createdAt', 'updatedAt',
           'wardId', 'ward', 'wardName', 'zoneName',
           'jurisdictionMismatch', 'jurisdictionAuditRemark',
-          'version', 'appliedIdempotencyKeys'
+          'originalTitle', 'originalDescription', 'sourceLanguage', 'detectedLanguage',
+          'translatedTitle', 'translatedDescription', 'translatedLanguage', 'translationStatus',
+          'translationProvider', 'geohash', 'geohashPrefixes', 'localReceiptId',
+          'slaDeadline', 'slaTargetHours', 'isEscalated', 'version', 'appliedIdempotencyKeys'
         ];
         let hasOCCMetadata = data.keys().hasAny(['version', 'appliedIdempotencyKeys']);
         // Workflow, assignment, audit and social fields may only be produced by
         // server-side/admin workflows. A reporter starts from a clean Pending doc.
         return hasValidReportRateLimit() &&
+               validSubmissionMetadata(data) &&
                data.keys().hasOnly(allowedFields) &&
                data.keys().hasAll(['title', 'description', 'category', 'status', 'reportedBy', 'createdAt', 'updatedAt']) &&
                data.reportedBy == request.auth.uid &&
@@ -472,6 +555,7 @@ service cloud.firestore {
       // Deletion is strictly restricted to complaints in Pending status owned by the reporter
       allow delete: if isAuthenticated() &&
                     resource.data.reportedBy == request.auth.uid &&
+
                     resource.data.status == 'Pending';
 
       // Per-user endorsement receipts (/issues/{issueId}/endorsements/{uid})
@@ -581,6 +665,7 @@ service cloud.firestore {
           let data = request.resource.data;
           let allowedActions = [
             'Complaint submitted',
+            'Complaint edited offline',
             'Status changed',
             'Department assigned',
             'Field worker designated',
@@ -630,6 +715,10 @@ service cloud.firestore {
           // Citizens may only append events that mirror the lifecycle transition
           // committed in the same write (creation, a Resolved -> Reopened appeal, or resolution acceptance/dispute).
           let citizenAllowed = isComplaintAuthor() && (
+            (action == 'Complaint edited offline' &&
+              exists(issuePath) && get(issuePath).data.status == 'Pending' &&
+              getAfter(issuePath).data.status == 'Pending' &&
+              getAfter(issuePath).data.version == get(issuePath).data.get('version', 1) + 1) ||
             (action == 'Complaint submitted' &&
               data.get('newStatus', null) == 'Pending' &&
               getAfter(issuePath).data.status == 'Pending') ||
@@ -1085,13 +1174,36 @@ service cloud.firestore {
       }
     }
 
-    // ---------------------------------------------------------------------
-    // Civic Service Equity Analyzer (Admin & Officer only)
-    // ---------------------------------------------------------------------
-
-    match /equityConfigurations/{configId} {
+    match /municipalAssets/{assetId} {
       allow read: if isAdmin() || isOfficer();
-      allow write: if isAdmin();
+      allow create, update: if isAdmin();
+      allow delete: if false;
+    }
+
+    match /complaintDependencies/{dependencyId} {
+      allow read: if isAdmin() || isOfficer();
+      allow create, delete: if isAdmin();
+      allow update: if false;
+    }
+
+    match /shiftHandovers/{handoverId} {
+      allow read: if isAdmin() || isOfficer();
+      allow create: if isAdmin() || isOfficer();
+      allow update: if isAdmin() || (
+        isOfficer() &&
+        resource.data.status == 'pending' &&
+        (
+          resource.data.receivingOfficerId == request.auth.uid ||
+          resource.data.outgoingOfficerId == request.auth.uid
+        )
+      );
+      allow delete: if false;
+    }
+
+    match /maintenanceSchedules/{scheduleId} {
+      allow read: if isAdmin() || isOfficer();
+      allow create, update: if isAdmin();
+      allow delete: if false;
     }
   }
 }

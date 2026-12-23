@@ -42,10 +42,6 @@ vi.mock('@/utils/idbOfflineDrafts', () => ({
   saveComplaintDraft: vi.fn(async (payload) => ({ localId: payload.localId || 'test-draft-id' })),
   getSavedComplaintDrafts: vi.fn(async () => []),
   removeOfflineDraftWithIdb: vi.fn(async () => {}),
-  saveOfflineDraftWithIdb: mocks.enqueueOfflineSubmission,
-  listOfflineDraftsWithIdb: vi.fn(async () => []),
-  countOfflineDraftsWithIdb: vi.fn(async () => 0),
-  subscribeOfflineDraftChanges: vi.fn(() => () => {}),
 }))
 
 vi.mock('@/firebase/translation', () => ({
@@ -95,10 +91,15 @@ vi.mock('@/components/common/ComplaintLocationMap', () => ({
 
 vi.mock('@/firebase/services', () => ({
   db: {},
+  auth: { currentUser: { uid: 'citizen-user-1' } },
   ensureAppCheckToken: vi.fn(async () => null),
 }))
 
+vi.mock('@/firebase/translation', () => ({ translateComplaint: async () => ({ status: 'unavailable' }) }))
+
 vi.mock('firebase/firestore', () => ({
+  Timestamp: { fromDate: date => date },
+  increment: n => n,
   collection: vi.fn((_db, name) => ({ _col: name })),
   doc: vi.fn((_col, id) => ({ id: id || 'doc-id-123' })),
   runTransaction: mocks.runTransaction,
