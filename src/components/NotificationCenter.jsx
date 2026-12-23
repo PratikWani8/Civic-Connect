@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { resolveCitizenComplaintDocumentId } from '@/firebase/complaintReferences'
 import { useNavigate } from 'react-router-dom'
 import { BellRing, CheckCircle2, AlertCircle } from 'lucide-react'
@@ -130,7 +130,7 @@ export function NotificationCenter({ className = '' }) {
           ...d.data(),
         }))
 
-        setNotifications(sortByCreatedDesc(list))
+        setNotifications(list)
         setLoading(false)
 
         const unread = list.filter((n) => !n.read)
@@ -158,8 +158,18 @@ export function NotificationCenter({ className = '' }) {
     return unsub
   }, [user])
 
+  const sortedNotifications = useMemo(
+    () => sortByCreatedDesc(notifications),
+    [notifications]
+  )
+
+  const unreadCount = useMemo(
+    () => sortedNotifications.filter((n) => !n.read).length,
+    [sortedNotifications]
+  )
+
   return (
-    <div className={className}>
+    <div className={className} data-unread-count={unreadCount}>
       {permissionStatus === 'default' && !dismissBanner && (
         <Card className="mb-6 border-primary-200 bg-primary-50/40 dark:border-primary-900/50 dark:bg-primary-950/20">
           <CardContent className="p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
@@ -227,7 +237,7 @@ export function NotificationCenter({ className = '' }) {
             <div className="h-8 w-8 animate-spin rounded-full border-4 border-primary-600 border-t-transparent" />
           </CardContent>
         </Card>
-      ) : notifications.length === 0 ? (
+      ) : sortedNotifications.length === 0 ? (
         <EmptyState
           variant="notifications"
           heading={t('notificationAllCaughtUp')}

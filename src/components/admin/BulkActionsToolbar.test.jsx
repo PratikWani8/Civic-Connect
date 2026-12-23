@@ -242,3 +242,46 @@ it('preserves the dialog and draft on failure and allows an explicit retry', asy
 
   expect(document.querySelector('[role="dialog"]')).toBeNull()
 })
+
+it('renders nothing and executes no bulk action when selectedIds is empty', async () => {
+  await act(async () => {
+    root.render(
+      <LanguageProvider>
+        <BulkActionsToolbar
+          selectedIds={[]}
+          complaints={initial}
+          actorUid="admin-1"
+        />
+      </LanguageProvider>
+    )
+  })
+
+  expect(container.querySelector('[role="region"]')).toBeNull()
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
+  expect(executeBulkComplaintAction).not.toHaveBeenCalled()
+})
+
+it('cancelling confirmation closes modal and clears stale pending state without executing action', async () => {
+  await openAndWriteRemarks()
+
+  const cancelButton = [...document.querySelectorAll('button')].find(
+    (button) => button.textContent.includes('Cancel')
+  )
+  expect(cancelButton).toBeTruthy()
+
+  await act(async () => {
+    cancelButton.click()
+  })
+
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
+  expect(executeBulkComplaintAction).not.toHaveBeenCalled()
+
+  // Re-opening a different action should not retain stale remarks
+  await act(async () => {
+    container.querySelector('[aria-label="Bulk mark In Progress"]').click()
+  })
+
+  const remarksInput = document.querySelector('#bulk-remarks')
+  expect(remarksInput.value).toBe('')
+  expect(document.querySelector('[role="dialog"]').textContent).toContain('In Progress')
+})
