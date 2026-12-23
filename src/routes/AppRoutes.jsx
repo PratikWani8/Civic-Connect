@@ -106,6 +106,7 @@ export function AppRoutes() {
           <Route path="/admin/utilities" element={<AdminUtilityIntelligencePage />} />
           <Route path="/admin/assets" element={<AdminAssetsPage />} />
           <Route path="/admin/accessibility" element={<AdminAccessibilityAnalyticsPage />} />
+          <Route path="/admin/equity" element={<AdminEquityAnalyzerPage />} />
           <Route path="/admin/notifications" element={<AdminNotificationsPage />} />
           <Route path="/admin/broadcasts" element={<AdminBroadcastPage />} />
           <Route path="/admin/settings" element={<AdminSettingsPage />} />
