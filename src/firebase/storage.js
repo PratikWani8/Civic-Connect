@@ -1,4 +1,5 @@
 
+import { listAll, ref, uploadBytes, uploadBytesResumable, getBytes, getDownloadURL, deleteObject } from 'firebase/storage'
 import { ref, uploadBytes, uploadBytesResumable, getBytes, getDownloadURL, deleteObject, listAll } from 'firebase/storage'
 import { storage } from './services'
 
@@ -173,6 +174,16 @@ async function createFileSha256(file) {
     throw new Error('Secure file integrity verification is unavailable in this browser.')
   }
 
+  const fileBytes = Object.prototype.toString.call(file) === '[object ArrayBuffer]'
+    ? new Uint8Array(file)
+    : ArrayBuffer.isView(file)
+    ? new Uint8Array(file.buffer, file.byteOffset, file.byteLength)
+    : new Uint8Array(typeof file.arrayBuffer === 'function' ? await file.arrayBuffer() : await new Promise((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(reader.result)
+        reader.onerror = () => reject(reader.error)
+        reader.readAsArrayBuffer(file)
+      }))
   const rawBuffer =
     file instanceof Uint8Array
       ? file
@@ -279,6 +290,10 @@ export async function uploadComplaintPhoto(
   file,
   complaintId,
   customStorage = storage,
+  progressOrAttempt
+) {
+  const onProgress = typeof progressOrAttempt === 'function' ? progressOrAttempt : undefined
+  const attemptId = typeof progressOrAttempt === 'string' ? progressOrAttempt : null
   onProgressOrAttemptId,
   attemptIdArg = ''
 ) {

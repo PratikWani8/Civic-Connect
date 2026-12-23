@@ -1,8 +1,6 @@
-import { createStore, entries, set, del } from 'idb-keyval'
-import { syncOfflineComplaint } from '@/firebase/offlineComplaintSync'
+import { createStore, entries, del } from 'idb-keyval'
 
 const IDB_DRAFT_STORE = createStore('civic-connect-idb-drafts', 'pending-drafts')
-const QUEUE_CHANGE_EVENT = 'civic-offline-queue-changed'
 
 /**
  * Compresses an image File/Blob client-side before storing in IndexedDB.
@@ -165,15 +163,11 @@ export async function getSavedComplaintDrafts(userId = null) {
 }
 
 export async function getOfflineDraftsWithIdb(userId = null) {
-  try {
-    const allEntries = await entries(IDB_DRAFT_STORE)
-    return allEntries
-      .map(([, value]) => value)
-      .filter((item) => item && (!userId || item.userId === userId))
-      .sort((a, b) => new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime())
-  } catch {
-    return []
-  }
+  const allEntries = await entries(IDB_DRAFT_STORE)
+  return allEntries
+    .map(([, value]) => value)
+    .filter((item) => item && (!userId || item.userId === userId))
+    .sort((a, b) => new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime())
 }
 
 export async function removeOfflineDraftWithIdb(localId) {

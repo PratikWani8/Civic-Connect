@@ -9,10 +9,21 @@ import { LanguageProvider } from '@/contexts/LanguageContext'
 import KeyboardShortcutsModal from '@/components/common/KeyboardShortcutsModal'
 
 
+import { useOfflineSync } from '@/hooks/useOfflineSync'
 import OfflineBanner from '@/components/common/OfflineBanner'
 import SyncStatusPill from '@/components/common/SyncStatusPill'
 import AccessibilityBar from '@/components/common/AccessibilityBar'
 
+
+function OfflineSyncController() {
+  const sync = useOfflineSync()
+  return (
+    <>
+      <OfflineBanner key={sync.userId} userId={sync.userId} queuedCount={sync.pendingCount} onSyncNow={sync.syncComplaints} />
+      <SyncStatusPill {...sync} />
+    </>
+  )
+}
 
 function App() {
   return (
@@ -22,8 +33,7 @@ function App() {
           <LanguageProvider>
             <AuthProvider>
               <SpotlightProvider>
-                <OfflineBanner />
-                <SyncStatusPill />
+                <OfflineSyncController />
                 <KeyboardShortcutsModal />
                 <div className="app-viewport">
                   <AccessibilityBar />

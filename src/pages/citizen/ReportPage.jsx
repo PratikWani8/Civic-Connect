@@ -4,6 +4,7 @@ import { useNavigate, Link } from 'react-router-dom'
 
 
 import { enqueueOfflineSubmission } from '@/utils/offlineSyncQueue'
+import { prepareComplaint, submitOnlineComplaint } from '@/firebase/complaintSubmission'
 import { saveComplaintDraft, getSavedComplaintDrafts, removeOfflineDraftWithIdb } from '@/utils/idbOfflineDrafts'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useNavigate, useSearchParams, Link } from 'react-router-dom'
@@ -14,25 +15,14 @@ import {
   Loader2, Clock, Camera, Trash2, X, Save,
 } from 'lucide-react'
 import {
-  collection, doc, getDocFromServer, runTransaction, serverTimestamp, query, where, getDocs,
+  collection, query, where, getDocs,
 } from 'firebase/firestore'
-import { db, ensureAppCheckToken } from '@/firebase/services'
-import { computeSlaDeadlineTimestamp, getSlaHoursForCategory } from '@/config/slaRules'
-import { assertReportCooldownElapsed, writeReportRateLimit } from '@/firebase/reportRateLimit'
+import { db } from '@/firebase/services'
 import { endorseComplaint, toggleUpvote } from '@/firebase/endorseComplaint'
-import { allocateComplaintId, getDisplayId } from '@/firebase/complaintId'
-import { addNotificationToBatch } from '@/firebase/notifications'
-import { addComplaintEventToBatch } from '@/firebase/complaintEvents'
-import { stageGlobalStatsCreate } from '@/firebase/globalStats'
-import {
-  validateComplaintPhoto,
-  uploadComplaintPhoto,
-  uploadComplaintAudio,
-  deleteComplaintEvidence,
-} from '@/firebase/storage'
+import { getDisplayId } from '@/firebase/complaintId'
+import { validateComplaintPhoto } from '@/firebase/storage'
 import VoiceRecorder from '@/components/citizen/VoiceRecorder'
 import { buildBilingualComplaintFields } from '@/utils/voiceTranslation'
-import { translateComplaint } from '@/firebase/translation'
 import { AITriageCard } from '@/components/citizen/AITriageCard'
 import { analyzeComplaintPhoto } from '@/utils/aiTriage'
 import {
@@ -57,11 +47,8 @@ import {
   parseCoordinates,
   findWardForCoordinates,
   queryNearbyActiveIssues,
-  encodeGeohash,
-  getGeohashPrefixes,
 } from '@/utils/geo'
 import { ComplaintLocationMap } from '@/components/common/ComplaintLocationMap'
-import { sanitizeText, sanitizeMarkdown } from '@/utils/sanitize'
 import toast from 'react-hot-toast'
 import { recommendDepartment } from '@/utils/departmentRouting'
 
@@ -653,12 +640,8 @@ export function ReportPage() {
       return
     }
 
-    const cleanTitle = sanitizeText(title)
-    const cleanDescription = sanitizeMarkdown(description)
-const cleanAddress = sanitizeText(address)
-    const cleanCategory = sanitizeText(category)
-
-    if (!cleanCategory || !cleanTitle || !cleanDescription || !cleanAddress) {
+    const fields = prepareComplaint({ title, description, address, category })
+    if (!fields) {
       toast.error(t('fillRequiredFields'))
       return
     }
@@ -692,6 +675,9 @@ const cleanAddress = sanitizeText(address)
     setSubmitting(true)
 
     try {
+      if (photoFile) {
+        const validation = validateComplaintPhoto(photoFile)
+        if (!validation.valid) throw new Error(validation.error)
       if (!navigator.onLine) {
         if (photoFile) {
           const photoValidation = validateComplaintPhoto(photoFile)
@@ -981,20 +967,16 @@ const cleanAddress = sanitizeText(address)
         }
         throw commitError
       }
+      recordSubmissionTimestamp(user.uid, Date.now())
 
       if (editingDraftId) await removeOfflineDraftWithIdb(editingDraftId)
       setEditingDraftId(null)
       recordSubmissionTimestamp(user?.uid, Date.now())
       setCooldownRemaining(COOLDOWN_SECONDS)
-      isSubmittingRef.current = false
-      setSubmitting(false)
-
-      navigate('/complaint-confirmation', {
-        state: { complaintId, issueId: issueRef.id, title },
-      })
     } catch (err) {
       console.error('Complaint submission failed:', err)
       toast.error(err?.message || t('complaintSubmissionFailed'))
+    } finally {
       isSubmittingRef.current = false
       setSubmitting(false)
     }

@@ -47,6 +47,7 @@ vi.mock('firebase/firestore', () => {
     orderBy: vi.fn(),
     startAt: vi.fn(),
     limit: vi.fn(),
+    increment: n => n,
     Timestamp: { fromDate: date => ({ seconds: Math.floor(date.getTime() / 1000) }) },
     serverTimestamp: vi.fn(() => ({ _methodName: 'serverTimestamp' })),
     Timestamp: { fromDate: vi.fn((d) => ({ toDate: () => d })) },
