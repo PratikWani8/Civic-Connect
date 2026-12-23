@@ -95,7 +95,11 @@ vi.mock('@/firebase/services', () => ({
   ensureAppCheckToken: vi.fn(async () => null),
 }))
 
+vi.mock('@/firebase/translation', () => ({ translateComplaint: async () => ({ status: 'unavailable' }) }))
+
 vi.mock('firebase/firestore', () => ({
+  Timestamp: { fromDate: date => date },
+  increment: n => n,
   collection: vi.fn((_db, name) => ({ _col: name })),
   doc: vi.fn((_col, id) => ({ id: id || 'doc-id-123' })),
   runTransaction: mocks.runTransaction,

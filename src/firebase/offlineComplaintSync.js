@@ -2,7 +2,7 @@ import {
   collection, doc, documentId, getDocFromServer, getDocsFromServer, limit, orderBy, query,
   runTransaction, serverTimestamp, startAt, where,
 } from 'firebase/firestore'
-import { db, ensureAppCheckToken } from './services'
+import { auth, db, ensureAppCheckToken } from './services'
 import { addComplaintEventToBatch } from './complaintEvents'
 import { deleteComplaintEvidence, listComplaintAttemptEvidence } from './storage'
 import { applyOptimisticMutation, generateIdempotencyKey } from '@/utils/offlineConcurrency'

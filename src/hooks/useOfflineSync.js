@@ -6,6 +6,8 @@ import { withOfflineSyncLock } from '@/utils/syncLock'
 import { migrateOfflineSubmissions } from '@/utils/offlineMigration'
 import {
   SYNC_STATES, STALE_SYNC_TIMEOUT_MS, subscribeOfflineQueueChanges,
+  SYNC_STATES,
+  QUEUE_CHANGE_EVENT,
   calculateBackoffMs,
   getPendingSubmissionsForSync,
   getQueuedSubmissions,
@@ -49,7 +51,14 @@ export function useOfflineSync() {
           .filter(Boolean)
       )
       if (isMountedRef.current && auth.currentUser?.uid === user.uid) {
-        setPendingCount(uniqueIds.size)
+        setPendingCount(items.length)
+      const [primaryItems, legacyCount] = await Promise.all([
+        getQueuedSubmissions(user.uid),
+        offlineQueue.getOfflineComplaintCount(user.uid),
+      ])
+
+      if (isMountedRef.current) {
+        setPendingCount(primaryItems.length + legacyCount)
       }
     } catch (error) {
       if (isMountedRef.current && auth.currentUser?.uid === user.uid) {
@@ -199,6 +208,8 @@ export function useOfflineSync() {
       if (event.data?.type === 'CIVIC_OFFLINE_SYNC') syncComplaints()
     }
     navigator.serviceWorker?.addEventListener('message', handleMessage)
+    window.addEventListener(QUEUE_CHANGE_EVENT, handleQueueChange)
+    window.addEventListener('offline-queue-updated', handleQueueChange)
     runSafely(refreshQueue, 'Initial offline queue refresh failed')
     runSafely(syncComplaints, 'Initial offline synchronization failed')
 
@@ -213,4 +224,11 @@ export function useOfflineSync() {
   }, [refreshQueue, syncComplaints, clearRetryTimer])
 
   return { userId: user?.uid, syncComplaints, pendingCount, isOnline, isSyncing, hasFailed }
+}
+      window.removeEventListener(QUEUE_CHANGE_EVENT, handleQueueChange)
+      window.removeEventListener('offline-queue-updated', handleQueueChange)
+    }
+  }, [refreshQueue, syncComplaints, clearRetryTimer])
+
+  return { syncComplaints, pendingCount, isOnline, isSyncing, hasFailed }
 }

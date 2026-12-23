@@ -1,8 +1,5 @@
-import { createStore, entries, set, del } from 'idb-keyval'
-import { compressImage } from './imageCompression'
-import { generateDraftId } from './offlineReceipt'
+import { createStore, entries, del } from 'idb-keyval'
 
-const QUEUE_CHANGE_EVENT = 'civic-offline-queue-changed'
 const IDB_DRAFT_STORE = createStore('civic-connect-idb-drafts', 'pending-drafts')
 
 /**
