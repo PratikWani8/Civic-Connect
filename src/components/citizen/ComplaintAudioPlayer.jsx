@@ -323,6 +323,14 @@ export default function ComplaintAudioPlayer({ audioNote }) {
           {String(Math.floor(duration % 60)).padStart(2, '0')}
         </p>
 
+        <span
+          className="sr-only"
+          aria-live="polite"
+          data-testid="playback-status"
+        >
+          {isPlaying ? 'Playing audio' : 'Audio paused'}
+        </span>
+
         {hasError && (
           <div
             role="alert"
