@@ -70,8 +70,16 @@ export function BulkActionsToolbar({
     return null
   }
 
+  const resetConfirmationState = () => {
+    setPendingAction(null)
+    setRemarks('')
+    setOutcome('')
+  }
+
   const handleOpenAction = (type, value) => {
-    if (!value || submittingRef.current) return
+    if (!selectedIds || selectedIds.length === 0 || !value || submittingRef.current) {
+      return
+    }
     setRemarks('')
     setOutcome('')
     setPendingAction({ type, value })
@@ -79,13 +87,13 @@ export function BulkActionsToolbar({
 
   const handleCloseModal = () => {
     if (submittingRef.current) return
-    setPendingAction(null)
-    setRemarks('')
-    setOutcome('')
+    resetConfirmationState()
   }
 
   const handleConfirm = async () => {
-    if (!pendingAction || submittingRef.current) return
+    if (!pendingAction || !selectedIds || selectedIds.length === 0 || submittingRef.current) {
+      return
+    }
     submittingRef.current = true
     setSubmitting(true)
     setOutcome('')
@@ -145,8 +153,7 @@ export function BulkActionsToolbar({
         )
       }
 
-      setPendingAction(null)
-      setRemarks('')
+      resetConfirmationState()
       onSuccess?.()
       onClearSelection?.()
     } catch (err) {
