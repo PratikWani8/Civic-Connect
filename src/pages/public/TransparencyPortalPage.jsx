@@ -47,8 +47,13 @@ export function TransparencyPortalPage({ embedMode = false }) {
   const [searchParams] = useSearchParams()
   const isEmbed = embedMode || searchParams.get('embed') === '1'
   const wards = useMemo(() => getNormalizedWards(), [])
-  const [selectedWardId, setSelectedWardId] = useState(
-    () => searchParams.get('wardId') || wards[0]?.wardId || 'WARD-01'
+  const requestedWardId = searchParams.get('wardId')
+  const validWardIds = useMemo(() => new Set(wards.map((w) => w.wardId)), [wards])
+  const isInvalidWardParam = Boolean(requestedWardId && !validWardIds.has(requestedWardId))
+  const [selectedWardId, setSelectedWardId] = useState(() =>
+    requestedWardId && validWardIds.has(requestedWardId)
+      ? requestedWardId
+      : wards[0]?.wardId || 'WARD-01'
   )
 
   const [rawComplaints, setRawComplaints] = useState([])
@@ -102,16 +107,17 @@ export function TransparencyPortalPage({ embedMode = false }) {
   )
 
   const coverage = analyticsCoverage(source, rawComplaints.length, {}, policyVersion)
-  const selectedWardCard = useMemo(
-    () =>
-      wardScorecards.find((w) => w.wardId === selectedWardId) ||
-      {
-        wardId: selectedWardId,
-        wardName: selectedWardId,
-        healthGrade: 'N/A', totalIssues: 0,
-      },
-    [wardScorecards, selectedWardId]
-  )
+  const selectedWardCard = useMemo(() => {
+    const matched = wardScorecards.find((w) => w.wardId === selectedWardId)
+    if (matched) return matched
+    return {
+      wardId: selectedWardId,
+      wardName: 'Unknown Ward',
+      healthGrade: 'N/A',
+      totalIssues: 0,
+      invalid: true,
+    }
+  }, [wardScorecards, selectedWardId])
 
   const embedSnippet = useMemo(
     () =>
