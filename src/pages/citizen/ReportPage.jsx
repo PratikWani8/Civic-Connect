@@ -1,8 +1,13 @@
+ feat/437-smart-department-auto-routing
+﻿import { useState, useEffect, useCallback, useRef } from 'react'
+import { useNavigate, Link } from 'react-router-dom'
+
 
 import { enqueueOfflineSubmission } from '@/utils/offlineSyncQueue'
 import { saveComplaintDraft, getSavedComplaintDrafts, removeOfflineDraftWithIdb } from '@/utils/idbOfflineDrafts'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useNavigate, useSearchParams, Link } from 'react-router-dom'
+
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   MapPin, Send, AlertTriangle, ExternalLink, ThumbsUp, Check,
@@ -58,6 +63,7 @@ import {
 import { ComplaintLocationMap } from '@/components/common/ComplaintLocationMap'
 import { sanitizeText, sanitizeMarkdown } from '@/utils/sanitize'
 import toast from 'react-hot-toast'
+import { recommendDepartment } from '@/utils/departmentRouting'
 
 const categories = [
   'Potholes & Road Damage',
@@ -780,6 +786,42 @@ const cleanAddress = sanitizeText(address)
       )
 
       const issueRef = doc(collection(db, 'issues'))
+ feat/437-smart-department-auto-routing
+      batch.set(issueRef, {
+        complaintId,
+        title,
+        description,
+        category,
+        address,
+        latitude: latitude ? parseFloat(latitude) : null,
+        longitude: longitude ? parseFloat(longitude) : null,
+        status: 'Pending',
+        department: recommendDepartment(category, description),
+        reportedBy: user.uid,
+        imageUrl: imageUrl || null,
+        photos: photos || [],
+        endorsedBy: [],
+        endorsementCount: 0,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+      addComplaintEventToBatch(batch, issueRef.id, {
+        actorUid: user.uid,
+        action: 'Complaint submitted',
+        previousStatus: null,
+        newStatus: 'Pending',
+        remarks: description || 'Complaint submitted',
+      })
+      addNotificationToBatch(batch, {
+        recipientRole: 'admin',
+        senderUid: user.uid,
+        issueId: complaintId,
+        type: 'new_complaint',
+        title: 'New Complaint Submitted',
+        message: 'A citizen has submitted a new complaint.',
+      })
+      await batch.commit()
+
       const attachmentId = issueRef.id
       const uploadedArtifacts = []
       let photoUpload = null
@@ -922,6 +964,7 @@ const cleanAddress = sanitizeText(address)
             newStatus: 'Pending',
             remarks: description || 'Complaint submitted',
           })
+
 
           addNotificationToBatch(transaction, {
             recipientRole: 'admin',
@@ -1663,8 +1706,13 @@ const cleanAddress = sanitizeText(address)
                           }}
                         >
                           {hasAcknowledgedDuplicate
+ feat/437-smart-department-auto-routing
+                            ? 'âœ“ Confirmed (Proceed below)'
+                            : 'Proceed with New Complaint anyway'}
+
                             ? t('confirmedProceed')
                             : t('proceedWithNewComplaint')}
+
                         </Button>
                       </div>
                     </motion.aside>
@@ -1750,3 +1798,4 @@ const cleanAddress = sanitizeText(address)
     </div>
   )
 }
+
