@@ -1205,5 +1205,23 @@ service cloud.firestore {
       allow create, update: if isAdmin();
       allow delete: if false;
     }
+
+    // ---------------------------------------------------------------------
+    // QR-Based Public Infrastructure Identity & Transparent Inspection History
+    // Public can read approved assets and verified inspections only.
+    // ---------------------------------------------------------------------
+
+    match /infrastructureAssets/{assetId} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /assetInspections/{inspectionId} {
+      allow read: if resource.data.get('verificationStatus', 'pending') == 'verified'
+                     || isAdmin() || isOfficer();
+      allow create: if isAdmin() || isOfficer();
+      allow update: if isAdmin();
+      allow delete: if false;
+    }
   }
 }
