@@ -40,3 +40,16 @@ export {
   sanitizePrivacyText,
 } from './chatNotifications.js'
 
+export {
+  onIssueImageTriage,
+  handleIssueImageTriage,
+  triageImagePayload,
+  normalizeSeverity,
+} from './imageTriage.js'
+
+export {
+  onVoiceReportUpload,
+  handleVoiceReportUpload,
+  transcribeAndTranslateVoiceNote,
+} from './voiceTranscription.js'
+

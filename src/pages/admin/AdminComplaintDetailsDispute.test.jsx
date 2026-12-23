@@ -211,7 +211,7 @@ describe('Admin Complaint Details Dispute & Verification UI (#253)', () => {
     expect(spyReview).toHaveBeenCalledWith(
       'cmp-202',
       expect.objectContaining({
-        decision: 'UPHOLD_DISPUTE',
+        outcome: 'UPHOLD_DISPUTE',
         remarks: 'Site visit confirmed asphalt disintegrated. Field officer re-dispatch ordered.',
       }),
       expect.objectContaining({ role: 'admin' })

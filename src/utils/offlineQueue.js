@@ -1,17 +1,28 @@
 import { findWardForCoordinates } from './geo'
+export { normalizePhotoFile, normalizeAudioBlob } from './evidenceNormalization'
 
 const DB_NAME = 'civic-connect-offline'
 const DB_VERSION = 1
 const STORE_NAME = 'pending-complaints'
 
+function notifyQueueChanged() {
+  // Queue persistence must not fail in Node tests or server-rendered contexts.
+  if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return
+
+  const EventConstructor = typeof Event === 'function' ? Event : window.Event
+  if (typeof EventConstructor === 'function') {
+    window.dispatchEvent(new EventConstructor('offline-queue-updated'))
+  }
+}
+
 function openDatabase() {
   return new Promise((resolve, reject) => {
-    if (!('indexedDB' in window)) {
+    if (typeof window === 'undefined' || !window.indexedDB) {
       reject(new Error('IndexedDB is not supported'))
       return
     }
 
-    const request = indexedDB.open(DB_NAME, DB_VERSION)
+    const request = window.indexedDB.open(DB_NAME, DB_VERSION)
 
     request.onupgradeneeded = () => {
       const db = request.result
@@ -34,66 +45,6 @@ function openDatabase() {
     request.onsuccess = () => resolve(request.result)
     request.onerror = () => reject(request.error)
   })
-}
-
-// Normalize photo evidence from queue record to a valid File or Blob
-export function normalizePhotoFile(complaint) {
-  const photo = complaint?.photoFile || complaint?.photoBlob
-  if (!photo) return null
-
-  const name = photo.name || complaint?.photoName || 'evidence.jpg'
-  const type = photo.type || complaint?.photoType || photo.blob?.type || 'image/jpeg'
-  const blob = photo.blob || photo
-
-  if (typeof File !== 'undefined') {
-    if (photo instanceof File && photo.name) {
-      return photo
-    }
-    try {
-      return new File([blob], name, { type })
-    } catch {
-      // Continue to fallback if File constructor fails
-    }
-  }
-
-  if (!blob.name) {
-    try {
-      Object.defineProperty(blob, 'name', { value: name, configurable: true, writable: true })
-    } catch {}
-  }
-  if (!blob.type) {
-    try {
-      Object.defineProperty(blob, 'type', { value: type, configurable: true, writable: true })
-    } catch {}
-  }
-  return blob
-}
-
-// Normalize audio evidence from queue record to a valid Blob
-export function normalizeAudioBlob(complaint) {
-  const audio = complaint?.audioBlob || complaint?.audioFile || complaint?.voiceNote?.blob
-  if (!audio) return null
-
-  const type = audio.type || complaint?.audioMimeType || complaint?.audioContentType || 'audio/webm'
-  const blob = audio.blob || audio
-
-  if (typeof Blob !== 'undefined') {
-    if (blob instanceof Blob && blob.type === type) {
-      return blob
-    }
-    try {
-      return new Blob([blob], { type })
-    } catch {
-      // Continue to fallback if constructor fails
-    }
-  }
-
-  if (!blob.type) {
-    try {
-      Object.defineProperty(blob, 'type', { value: type, configurable: true, writable: true })
-    } catch {}
-  }
-  return blob
 }
 
 // Save a complaint for later submission.
@@ -149,6 +100,7 @@ export async function saveOfflineComplaint(complaint) {
 
     transaction.oncomplete = () => {
       db.close()
+      notifyQueueChanged()
       resolve(record)
     }
 
@@ -165,7 +117,7 @@ export async function saveOfflineComplaint(complaint) {
 }
 
 // Retrieve all pending complaints.
-export async function getPendingComplaints(userId) {
+export async function getPendingComplaints(userId, includeAll = false) {
   const db = await openDatabase()
 
   return new Promise((resolve, reject) => {
@@ -181,7 +133,7 @@ export async function getPendingComplaints(userId) {
           // Auto-recover stale syncing complaints if sync timed out (e.g. tab closed mid-sync)
           const isStaleSyncing = complaint.syncStatus === 'syncing' &&
             (!complaint.syncAttemptAt || (now - new Date(complaint.syncAttemptAt).getTime() > 120000))
-          return (isPending || isStaleSyncing) && (!userId || complaint.userId === userId)
+          return (includeAll || isPending || isStaleSyncing) && (!userId || complaint.userId === userId)
         }
       )
 
@@ -197,7 +149,7 @@ export async function getPendingComplaints(userId) {
 }
 
 // Update the sync status of an offline complaint ('pending' | 'syncing')
-export async function updateOfflineComplaintStatus(localId, syncStatus) {
+export async function updateOfflineComplaintStatus(localId, syncStatus, meta = {}) {
   const db = await openDatabase()
 
   return new Promise((resolve, reject) => {
@@ -218,6 +170,11 @@ export async function updateOfflineComplaintStatus(localId, syncStatus) {
         return
       }
       record.syncStatus = syncStatus
+      if (meta.evidenceAttemptId) {
+        record.evidenceAttemptIds = [...new Set([
+          ...(record.evidenceAttemptIds || []), meta.evidenceAttemptId,
+        ])]
+      }
       if (syncStatus === 'syncing') {
         record.syncAttemptAt = new Date().toISOString()
       }
@@ -226,6 +183,7 @@ export async function updateOfflineComplaintStatus(localId, syncStatus) {
 
     transaction.oncomplete = () => {
       db.close()
+      notifyQueueChanged()
       resolve(true)
     }
 
@@ -301,6 +259,7 @@ export async function removeOfflineComplaint(localId) {
 
     transaction.oncomplete = () => {
       db.close()
+      notifyQueueChanged()
       resolve(true)
     }
 
@@ -315,4 +274,27 @@ export async function removeOfflineComplaint(localId) {
 export async function getPendingComplaintCount(userId) {
   const complaints = await getPendingComplaints(userId)
   return complaints.length
+}
+
+// Count all queued complaints, including entries currently being synchronized.
+export async function getOfflineComplaintCount(userId) {
+  const db = await openDatabase()
+
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(STORE_NAME, 'readonly')
+    const request = transaction.objectStore(STORE_NAME).getAll()
+
+    request.onsuccess = () => {
+      const count = (request.result || []).filter(
+        (complaint) => !userId || complaint.userId === userId
+      ).length
+      db.close()
+      resolve(count)
+    }
+
+    request.onerror = () => {
+      db.close()
+      reject(request.error)
+    }
+  })
 }

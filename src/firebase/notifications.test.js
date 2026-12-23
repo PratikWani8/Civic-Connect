@@ -4,9 +4,15 @@ import {
   addNotificationToBatch,
   markNotificationAsRead,
   markAllNotificationsAsRead,
+  applyAdminReceipts,
+  markAdminNotificationsAsRead,
+  acknowledgeAdminNotification,
   getPushPermissionStatus,
   requestPushPermission,
   showNativeNotification,
+  FIREBASE_MESSAGING_SW_SCOPE,
+  markScopedPushTokenSynced,
+  isScopedPushTokenSynced,
   _resetMessagingInstanceForTests,
 } from './notifications'
 
@@ -14,6 +20,7 @@ const firestoreState = vi.hoisted(() => ({
   docs: {},
   updates: [],
   adds: [],
+  sets: [],
 }))
 
 vi.mock('./services', () => ({
@@ -46,7 +53,21 @@ vi.mock('firebase/firestore', () => ({
       firestoreState.updates.push({ ref, data })
       firestoreState.docs[ref] = { ...(firestoreState.docs[ref] || {}), ...data }
     },
+    set: (ref, data, options) => {
+      firestoreState.sets.push({ ref, data, options })
+      firestoreState.docs[ref] = { ...(firestoreState.docs[ref] || {}), ...data }
+    },
     commit: async () => {},
+  }),
+  runTransaction: async (_db, callback) => callback({
+    get: async (ref) => ({
+      exists: () => Boolean(firestoreState.docs[ref]),
+      data: () => firestoreState.docs[ref],
+    }),
+    set: (ref, data, options) => {
+      firestoreState.sets.push({ ref, data, options })
+      firestoreState.docs[ref] = { ...(firestoreState.docs[ref] || {}), ...data }
+    },
   }),
   serverTimestamp: () => 'mock-timestamp',
 }))
@@ -70,6 +91,7 @@ describe('notifications service', () => {
     firestoreState.docs = {}
     firestoreState.updates = []
     firestoreState.adds = []
+    firestoreState.sets = []
     _resetMessagingInstanceForTests()
     messagingMock.isSupported.mockResolvedValue(true)
     messagingMock.getMessaging.mockReturnValue({ app: 'test-app' })
@@ -86,6 +108,26 @@ describe('notifications service', () => {
   })
 
   describe('createNotification & addNotificationToBatch', () => {
+    it('derives each admin read and acknowledgment state from that admin receipt', () => {
+      const notifications = [{ id: 'one', read: true }, { id: 'two', read: false }]
+      const carol = applyAdminReceipts(notifications, { two: {
+        readAt: 'today', acknowledgedAt: 'today', acknowledgedBy: 'admin-carol',
+      } })
+      const dan = applyAdminReceipts(notifications, {})
+      expect(carol.map((item) => item.read)).toEqual([false, true])
+      expect(dan.map((item) => item.read)).toEqual([false, false])
+      expect(carol[1].acknowledgedBy).toBe('admin-carol')
+    })
+
+    it('writes independent admin receipts and keeps acknowledgments idempotent', async () => {
+      await markAdminNotificationsAsRead(['one'], 'admin-carol')
+      await acknowledgeAdminNotification('one', 'admin-dan')
+      await acknowledgeAdminNotification('one', 'admin-dan')
+      expect(firestoreState.sets).toHaveLength(2)
+      expect(firestoreState.sets[0].ref).toBe('notifications/one/receipts/admin-carol')
+      expect(firestoreState.sets[1].ref).toBe('notifications/one/receipts/admin-dan')
+      expect(firestoreState.updates).toHaveLength(0)
+    })
     it('creates notification document in firestore with default unread state and timestamp', async () => {
       await createNotification({
         recipientUid: 'user-456',
@@ -232,6 +274,9 @@ describe('notifications service', () => {
       expect(result.token).toBe('mock-fcm-token-xyz')
       expect(registerMock).toHaveBeenCalled()
       expect(registerMock.mock.calls[0][0]).toContain('/firebase-messaging-sw.js')
+      expect(registerMock.mock.calls[0][1]).toEqual({
+        scope: FIREBASE_MESSAGING_SW_SCOPE,
+      })
 
       expect(firestoreState.updates).toHaveLength(1)
       expect(firestoreState.updates[0].ref).toBe('users/citizen-user-1')
@@ -240,6 +285,113 @@ describe('notifications service', () => {
         pushNotificationsEnabled: true,
         updatedAt: 'mock-timestamp',
       })
+    })
+
+    it('unregisters legacy root-scope firebase-messaging-sw.js without disturbing an upgraded or upgrading /sw.js root registration', async () => {
+      const legacyUnregister = vi.fn().mockResolvedValue(true)
+      const rootPwaUnregister = vi.fn().mockResolvedValue(true)
+      const midUpgradeUnregister = vi.fn().mockResolvedValue(true)
+      const registerMock = vi.fn().mockResolvedValue({ scope: FIREBASE_MESSAGING_SW_SCOPE })
+
+      vi.stubGlobal('Notification', {
+        permission: 'granted',
+      })
+
+      // 1. Legacy root registration still serving firebase-messaging-sw.js
+      Object.defineProperty(globalThis.navigator, 'serviceWorker', {
+        value: {
+          register: registerMock,
+          getRegistrations: vi.fn().mockResolvedValue([
+            {
+              scope: 'https://civic-connect.example/',
+              active: { scriptURL: 'https://civic-connect.example/firebase-messaging-sw.js' },
+              unregister: legacyUnregister,
+            },
+          ]),
+        },
+        configurable: true,
+      })
+
+      const result = await requestPushPermission('citizen-user-1')
+      expect(result.status).toBe('granted')
+      expect(legacyUnregister).toHaveBeenCalledTimes(1)
+      expect(registerMock).toHaveBeenCalledWith(
+        expect.stringContaining('/firebase-messaging-sw.js'),
+        { scope: FIREBASE_MESSAGING_SW_SCOPE }
+      )
+
+      // 2. Single root registration mid-upgrade (active legacy SW, installing /sw.js) -> preserved
+      Object.defineProperty(globalThis.navigator, 'serviceWorker', {
+        value: {
+          register: registerMock,
+          getRegistrations: vi.fn().mockResolvedValue([
+            {
+              scope: 'https://civic-connect.example/',
+              active: { scriptURL: 'https://civic-connect.example/firebase-messaging-sw.js' },
+              installing: { scriptURL: 'https://civic-connect.example/sw.js' },
+              unregister: midUpgradeUnregister,
+            },
+          ]),
+        },
+        configurable: true,
+      })
+
+      await requestPushPermission('citizen-user-1')
+      expect(midUpgradeUnregister).not.toHaveBeenCalled()
+
+      // 3. Single root registration already migrated to /sw.js alongside scoped FCM SW -> preserved
+      Object.defineProperty(globalThis.navigator, 'serviceWorker', {
+        value: {
+          register: registerMock,
+          getRegistrations: vi.fn().mockResolvedValue([
+            {
+              scope: 'https://civic-connect.example/',
+              active: { scriptURL: 'https://civic-connect.example/sw.js' },
+              unregister: rootPwaUnregister,
+            },
+            {
+              scope: `https://civic-connect.example${FIREBASE_MESSAGING_SW_SCOPE}`,
+              active: { scriptURL: 'https://civic-connect.example/firebase-messaging-sw.js' },
+              unregister: vi.fn(),
+            },
+          ]),
+        },
+        configurable: true,
+      })
+
+      await requestPushPermission('citizen-user-1')
+      expect(rootPwaUnregister).not.toHaveBeenCalled()
+    })
+
+    it('records the scoped push token sync marker after renewing and persisting the FCM token', async () => {
+      const store = new Map()
+      vi.stubGlobal('localStorage', {
+        getItem: (key) => (store.has(key) ? store.get(key) : null),
+        setItem: (key, val) => store.set(key, String(val)),
+      })
+
+      Object.defineProperty(globalThis.navigator, 'serviceWorker', {
+        value: {
+          register: vi.fn().mockResolvedValue({ scope: FIREBASE_MESSAGING_SW_SCOPE }),
+          getRegistrations: vi.fn().mockResolvedValue([]),
+        },
+        configurable: true,
+      })
+
+      vi.stubGlobal('Notification', {
+        permission: 'granted',
+      })
+
+      expect(isScopedPushTokenSynced('citizen-user-2')).toBe(false)
+      const result = await requestPushPermission('citizen-user-2')
+
+      expect(result.status).toBe('granted')
+      expect(isScopedPushTokenSynced('citizen-user-2')).toBe(true)
+      expect(store.get('civic-connect-fcm-scope-v1-citizen-user-2')).toBe('1')
+
+      markScopedPushTokenSynced('citizen-user-3')
+      expect(isScopedPushTokenSynced('citizen-user-3')).toBe(true)
+      expect(isScopedPushTokenSynced(null)).toBe(false)
     })
 
     it('returns unsupported if firebase messaging is not supported in the environment', async () => {

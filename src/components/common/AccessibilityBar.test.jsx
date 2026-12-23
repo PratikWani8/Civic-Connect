@@ -32,6 +32,19 @@ beforeEach(() => {
 })
 
 describe('AccessibilityBar', () => {
+  it('closes the disclosure on Escape and restores trigger focus', () => {
+    renderAccessibilityBar()
+    const trigger = screen.getByRole('button', { name: 'Accessibility settings' })
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(trigger)
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    const reset = screen.getByRole('button', { name: 'Reset text size' })
+    reset.focus()
+    fireEvent.keyDown(reset, { key: 'Escape' })
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    expect(trigger).toHaveFocus()
+  })
+
   it('renders all accessibility controls', () => {
     renderAccessibilityBar()
 
@@ -139,5 +152,22 @@ describe('AccessibilityBar', () => {
     expect(
       screen.getByRole('button', { name: 'Increase text size' })
     ).toBeDisabled()
+  })
+
+  it('exposes initial aria-pressed="false" on high contrast toggle and focus-visible classes on all controls', () => {
+    renderAccessibilityBar()
+
+    const contrastButton = screen.getByRole('button', {
+      name: 'Toggle high contrast mode',
+    })
+    expect(contrastButton).toHaveAttribute('aria-pressed', 'false')
+
+    const buttons = screen.getAllByRole('button')
+    expect(buttons).toHaveLength(4)
+    for (const button of buttons) {
+      expect(button).toHaveClass('focus-visible:outline-none')
+      expect(button).toHaveClass('focus-visible:ring-2')
+      expect(button).toHaveClass('focus-visible:ring-primary-500')
+    }
   })
 })

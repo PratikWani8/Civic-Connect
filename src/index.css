@@ -111,6 +111,11 @@
   * {
     border-color: var(--civic-border);
   }
+
+  :focus-visible {
+    outline: 3px solid var(--civic-focus-ring);
+    outline-offset: 3px;
+  }
   html {
     scroll-behavior: smooth;
   }
@@ -331,6 +336,32 @@ html {
   font-size: var(--accessibility-font-size, 16px);
 }
 
+/* Keep the mobile dock in its own row on pages with the municipal footer. */
+@media (width < 48rem) {
+  .app-viewport:has(> .accessibility-viewport) {
+    display: flex;
+    flex-direction: column-reverse;
+    height: 100dvh;
+  }
+
+  .app-viewport:has(> .accessibility-viewport) > .accessibility-dock {
+    position: relative;
+    flex-shrink: 0;
+  }
+
+  .accessibility-viewport {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+  }
+}
+
+html.high-contrast :is(footer, #accessibility-controls) :is(a, button),
+html.high-contrast [aria-controls="accessibility-controls"] {
+  color: black !important;
+  background-color: white !important;
+}
+
 /* High-contrast accessibility mode */
 html.high-contrast {
   color-scheme: light;
@@ -371,3 +402,43 @@ html.high-contrast :focus-visible {
   }
 }
 
+
+/* Civic-Connect Neighborhood Impact Certificate - Issue #159 */
+@media print {
+  body:has(.civic-impact-certificate) * {
+    visibility: hidden !important;
+  }
+
+  body:has(.civic-impact-certificate) .civic-impact-certificate,
+  body:has(.civic-impact-certificate) .civic-impact-certificate * {
+    visibility: visible !important;
+  }
+
+  body:has(.civic-impact-certificate) .civic-impact-certificate {
+    position: absolute !important;
+    inset: 0 auto auto 0 !important;
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 24px !important;
+    border: 2px solid #d6a63c !important;
+    border-radius: 0 !important;
+    background: #ffffff !important;
+    color: #111827 !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .civic-impact-certificate button,
+  .civic-impact-certificate .no-print {
+    display: none !important;
+  }
+
+  .civic-impact-certificate h2,
+  .civic-impact-certificate h3,
+  .civic-impact-certificate p,
+  .civic-impact-certificate li {
+    color: #111827 !important;
+  }
+}

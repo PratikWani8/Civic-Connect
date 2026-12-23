@@ -1,3 +1,4 @@
+import { analyticsCoverage, coverageText, snapshotWindow, summarizeComplaints } from '@/utils/municipalAnalytics'
 
 import { useState, useEffect, useMemo, useRef, lazy, Suspense } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -17,6 +18,8 @@ import {
   orderBy,
   limit,
   onSnapshot,
+
+  where,
 } from 'firebase/firestore'
 import { db } from '@/firebase/services'
 import { useAuth } from '@/hooks/useAuth'
@@ -33,6 +36,7 @@ import {
   CategoryAvatar,
 } from '@/components/common/DepartmentCrest'
 import { PageHeader } from '@/components/common/PageHeader'
+import { SlaEscalationBanner } from '@/components/admin/SlaEscalationBanner'
 import {
   Card,
   CardContent,
@@ -53,6 +57,12 @@ const ComplaintsMap = lazy(() =>
 const WardHealthScorecard = lazy(() =>
   import('@/components/admin/WardHealthScorecard').then((m) => ({
     default: m.WardHealthScorecard,
+  }))
+)
+
+const WorkOrderDispatchPanel = lazy(() =>
+  import('@/components/admin/WorkOrderDispatchPanel').then((m) => ({
+    default: m.WorkOrderDispatchPanel,
   }))
 )
 
@@ -80,7 +90,11 @@ export function AdminDashboardPage() {
   const navigate = useNavigate()
 
   const [complaints, setComplaints] = useState([])
+
+  const [verificationQueue, setVerificationQueue] = useState([])
   const [loading, setLoading] = useState(true)
+  const [source, setSource] = useState({})
+  const [windowError, setWindowError] = useState(null)
   const [aggregates, setAggregates] = useState(null)
   const [aggregatesFailed, setAggregatesFailed] = useState(false)
   const [slaFilter, setSlaFilter] = useState('all')
@@ -103,73 +117,60 @@ export function AdminDashboardPage() {
     const q = query(
       collection(db, 'issues'),
       orderBy('createdAt', 'desc'),
-      limit(DASHBOARD_WINDOW_SIZE)
+      limit(DASHBOARD_WINDOW_SIZE + 1)
     )
 
     const unsub = onSnapshot(
       q,
       (snapshot) => {
-        const list = snapshot.docs.map((doc) => ({
-          id: doc.id,
-          ...doc.data(),
-        }))
-        setComplaints(list)
+        const { records, source } = snapshotWindow(snapshot, DASHBOARD_WINDOW_SIZE)
+        setSource(source)
+        setWindowError(null)
+        setComplaints(records)
         setLoading(false)
         aggregatesJob.refresh()
       },
       (err) => {
+        setWindowError(err)
         console.error('AdminDashboard Firestore error:', err)
         setLoading(false)
       }
     )
 
+    const verificationQuery = query(
+      collection(db, 'issues'),
+      where('status', '==', 'Pending Verification'),
+      orderBy('createdAt', 'desc'),
+      limit(5)
+    )
+
+    const unsubVerification = onSnapshot(
+      verificationQuery,
+      (snapshot) => {
+        setVerificationQueue(
+          snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }))
+        )
+      },
+      (err) => {
+        console.error('AdminDashboard verification queue error:', err)
+      }
+    )
+
     return () => {
       unsub()
+      unsubVerification()
       aggregatesJob.stop()
     }
   }, [])
 
   const stats = useMemo(() => {
-    const total = complaints.length
-    let pending = 0
-    let inProgress = 0
-    let resolved = 0
-    let breached = 0
-    let totalRating = 0
-    let ratedCount = 0
-
-    const uniqueUsers = new Set()
-
-    for (const c of complaints) {
-      if (c.status === 'Pending' || c.status === 'Reopened') {
-        pending++
-      } else if (c.status === 'In Progress') {
-        inProgress++
-      } else if (c.status === 'Resolved') {
-        resolved++
-      }
-
-      if (isSlaBreached(c)) breached++
-      if (c.reportedBy) uniqueUsers.add(c.reportedBy)
-
-      if (c.feedback?.rating && typeof c.feedback.rating === 'number') {
-        totalRating += c.feedback.rating
-        ratedCount++
-      }
-    }
-
-    const avgRating =
-      ratedCount > 0 ? (totalRating / ratedCount).toFixed(1) : null
-
+    const metrics = summarizeComplaints(complaints, source.updatedAt)
     const windowed = {
-      total,
-      pending,
-      inProgress,
-      resolved,
-      breached,
-      activeCitizens: uniqueUsers.size,
-      avgRating,
-      ratedCount,
+      ...metrics,
+      pending: complaints.filter(c => ['Pending', 'Reopened'].includes(c.status)).length,
+      inProgress: complaints.filter(c => c.status === 'In Progress').length,
+      activeCitizens: new Set(complaints.map(c => c.reportedBy).filter(Boolean)).size,
+      avgRating: metrics.avgRating?.toFixed(1) ?? null,
     }
 
     if (!aggregates) return windowed
@@ -186,16 +187,16 @@ export function AdminDashboardPage() {
           ? aggregates.avgRating.toFixed(1)
           : null,
     }
-  }, [complaints, aggregates])
+  }, [complaints, aggregates, source])
 
   const statsLoading = loading || (!aggregates && !aggregatesFailed)
 
   const filteredReports = useMemo(() => {
     if (slaFilter === 'breached') {
-      return complaints.filter((c) => isSlaBreached(c))
+      return complaints.filter((c) => isSlaBreached(c, source.updatedAt))
     }
     return complaints
-  }, [complaints, slaFilter])
+  }, [complaints, slaFilter, source.updatedAt])
 
   const recentReports = filteredReports.slice(0, 5)
   const displayedComplaints = recentReports
@@ -283,7 +284,7 @@ export function AdminDashboardPage() {
       label: t('activeCitizens'),
       desc: t('uniqueComplainants').replace(
         '{count}',
-        String(DASHBOARD_WINDOW_SIZE)
+        String(complaints.length)
       ),
       value: stats.activeCitizens,
       bg: 'bg-gray-50 dark:bg-gray-800/50',
@@ -307,7 +308,7 @@ export function AdminDashboardPage() {
       label: t('breachedSla'),
       desc: t('breachedSlaDescription').replace(
         '{count}',
-        String(DASHBOARD_WINDOW_SIZE)
+        String(complaints.length)
       ),
       value: stats.breached,
       bg:
@@ -358,7 +359,25 @@ export function AdminDashboardPage() {
         description={t('adminDashboardDescription')}
       />
 
-      <div className="flex border-b border-gray-200 dark:border-gray-700 mb-6 gap-2">
+      {!loading && (
+        <div className="mb-4 space-y-1 break-words text-xs text-gray-600 dark:text-gray-300">
+          {aggregates && <p>Totals, status, workload and feedback ratings · {coverageText(analyticsCoverage(
+            { updatedAt: aggregates.updatedAt, partial: false }, aggregates.total
+          ))}{aggregatesFailed && ' · Refresh failed, showing previous totals'}</p>}
+          {windowError ? <p role="alert">Recent complaint data unavailable.</p> : (
+            <p>{aggregates ? 'SLA, citizens, map and ward analytics' : 'Recent reports and dashboard estimates'} · Latest by creation date · {coverageText(analyticsCoverage(source, complaints.length))}</p>
+          )}
+        </div>
+      )}
+      <SlaEscalationBanner
+        complaints={complaints}
+        onShowUrgentTickets={() => {
+          setSlaFilter('breached')
+          setActiveTab('overview')
+        }}
+      />
+
+      <div className="flex overflow-x-auto border-b border-gray-200 dark:border-gray-700 mb-6 gap-2">
         <button
           onClick={() => setActiveTab('overview')}
           className={`py-2 px-4 text-sm font-semibold border-b-2 transition-colors ${
@@ -392,9 +411,31 @@ export function AdminDashboardPage() {
         >
           Analytics &amp; Predictive Heatmap
         </button>
+
+        <button
+          onClick={() => setActiveTab('work-orders')}
+          data-testid="tab-work-orders"
+          className={`py-2 px-4 text-sm font-semibold border-b-2 transition-colors ${
+            activeTab === 'work-orders'
+              ? 'border-primary-600 text-primary-600 dark:text-primary-400'
+              : 'border-transparent text-gray-500 hover:text-gray-700 dark:text-gray-400'
+          }`}
+        >
+          Smart Dispatch &amp; Work Orders
+        </button>
       </div>
 
-      {activeTab === 'analytics' ? (
+      {activeTab === 'work-orders' ? (
+        <Suspense
+          fallback={
+            <div className="h-96 rounded-xl border border-gray-200 dark:border-gray-800 flex items-center justify-center text-gray-500">
+              Loading Smart Dispatch &amp; Work Orders...
+            </div>
+          }
+        >
+          <WorkOrderDispatchPanel complaints={complaints} />
+        </Suspense>
+      ) : activeTab === 'analytics' ? (
         <Suspense
           fallback={
             <div className="h-96 rounded-xl border border-gray-200 dark:border-gray-800 flex items-center justify-center text-gray-500">
@@ -402,7 +443,7 @@ export function AdminDashboardPage() {
             </div>
           }
         >
-          <WardHealthScorecard complaints={complaints} />
+          <WardHealthScorecard complaints={complaints} source={source} loading={loading} error={windowError} />
         </Suspense>
       ) : activeTab === 'map' ? (
         <Suspense
@@ -422,7 +463,7 @@ export function AdminDashboardPage() {
               className="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-300"
             >
               {t('dashboardAggregateError')
-                .replace('{count}', String(DASHBOARD_WINDOW_SIZE))}
+                .replace('{count}', String(complaints.length))}
             </div>
           )}
 
@@ -456,6 +497,50 @@ export function AdminDashboardPage() {
             workload={aggregates?.workload}
             loading={statsLoading}
           />
+
+          <Card className="my-6">
+            <CardHeader className="flex flex-row items-center justify-between gap-3">
+              <CardTitle>{t('statusPendingVerification')}</CardTitle>
+              <Badge variant="warning">{verificationQueue.length}</Badge>
+            </CardHeader>
+            <CardContent>
+              {verificationQueue.length === 0 ? (
+                <p className="py-6 text-center text-sm text-gray-500 dark:text-gray-400">
+                  No requests awaiting verification.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {verificationQueue.map((complaint) => (
+                    <button
+                      key={complaint.id}
+                      type="button"
+                      className="flex w-full items-center justify-between gap-3 rounded-lg border border-gray-100 p-3 text-left hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-gray-800/50"
+                      onClick={() => navigate(`/admin/reports/${complaint.id}`)}
+                    >
+                      <span className="min-w-0">
+                        <span className="block truncate text-sm font-medium text-gray-900 dark:text-white">
+                          {complaint.title || getDisplayId(complaint)}
+                        </span>
+                        <span className="mt-1 block text-xs text-gray-500 dark:text-gray-400">
+                          {getDisplayId(complaint)} · {complaint.department || 'Unassigned'}
+                        </span>
+                      </span>
+                      <ArrowRight className="h-4 w-4 shrink-0 text-gray-400" />
+                    </button>
+                  ))}
+                </div>
+              )}
+              <Button
+                variant="ghost"
+                size="sm"
+                className="mt-3 w-full"
+                onClick={() => navigate('/admin/reports')}
+              >
+                {t('viewAllReports')}
+                <ArrowRight className="ml-2 h-4 w-4" />
+              </Button>
+            </CardContent>
+          </Card>
 
           <div className="grid gap-6 lg:grid-cols-2">
             <Card>
@@ -494,10 +579,10 @@ export function AdminDashboardPage() {
 
               <CardContent>
                 {loading ? (
-                  <div className="flex items-center justify-center py-12">
+                  <div role="status" aria-label="Loading reports" className="flex items-center justify-center py-12">
                     <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary-600 border-t-transparent" />
                   </div>
-                ) : recentReports.length === 0 ? (
+                ) : !loading && recentReports.length === 0 ? (
                   <div className="flex flex-col items-center justify-center py-12">
                     <Flag className="h-10 w-10 text-gray-300 dark:text-gray-600 mb-3" />
                     <p className="text-sm text-gray-500 dark:text-gray-400">

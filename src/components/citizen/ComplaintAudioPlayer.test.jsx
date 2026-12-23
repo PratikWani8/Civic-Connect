@@ -484,4 +484,44 @@ describe('ComplaintAudioPlayer', () => {
     expect(tombstoneEl).not.toBeNull()
     expect(tombstoneEl.textContent).toContain('Audio note erased under municipal data retention policy')
   })
+
+  it('announces playback status transitions in a polite ARIA live region', async () => {
+    await renderPlayer({ audioNote: sampleAudioNote })
+
+    const liveRegion = container.querySelector('[aria-live="polite"]')
+    expect(liveRegion).not.toBeNull()
+    expect(liveRegion.textContent).toBe('Audio paused')
+
+    const audioElement = container.querySelector('audio')
+
+    await act(async () => {
+      audioElement.dispatchEvent(new Event('play'))
+    })
+    expect(liveRegion.textContent).toBe('Playing audio')
+
+    await act(async () => {
+      audioElement.dispatchEvent(new Event('pause'))
+    })
+    expect(liveRegion.textContent).toBe('Audio paused')
+  })
+
+  it('provides keyboard-focusable native buttons with descriptive labels and focus-visible styling', async () => {
+    await renderPlayer({ audioNote: sampleAudioNote })
+
+    const playButton = container.querySelector('[aria-label="Play voice note"]')
+    expect(playButton).not.toBeNull()
+    expect(playButton.tagName).toBe('BUTTON')
+    expect(playButton.className).toContain('focus-visible:ring-2')
+    expect(playButton.className).toContain('focus-visible:outline-none')
+
+    const audioElement = container.querySelector('audio')
+    await act(async () => {
+      audioElement.dispatchEvent(new Event('play'))
+    })
+
+    const pauseButton = container.querySelector('[aria-label="Pause voice note"]')
+    expect(pauseButton).not.toBeNull()
+    expect(pauseButton.tagName).toBe('BUTTON')
+    expect(pauseButton.className).toContain('focus-visible:ring-2')
+  })
 })

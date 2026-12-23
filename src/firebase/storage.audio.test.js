@@ -39,6 +39,7 @@ vi.mock('firebase/storage', () => ({
   getDownloadURL: vi.fn(() =>
     Promise.resolve('https://storage.googleapis.com/test-bucket/audio.webm')
   ),
+  listAll: vi.fn(() => Promise.resolve({ items: [] })),
 }))
 
 vi.mock('./services', () => ({

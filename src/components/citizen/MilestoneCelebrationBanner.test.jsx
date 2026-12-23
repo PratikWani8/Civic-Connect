@@ -249,6 +249,9 @@ describe('BeforeAfterComparisonSlider Component', () => {
     expect(container.querySelector('[data-testid="before-after-slider"]')).not.toBeNull()
     const slider = container.querySelector('[role="slider"]')
     expect(slider).not.toBeNull()
+    const comparison = container.querySelector('[data-testid="before-after-slider"]')
+    expect([...comparison.querySelectorAll('input, [tabindex="0"]')]).toEqual([slider])
+    expect(slider.getAttribute('aria-label')).toBeTruthy()
     expect(slider.getAttribute('aria-valuenow')).toBe('50')
     expect(container.textContent).toContain('Before (Reported)')
     expect(container.textContent).toContain('After (Resolved)')
@@ -286,7 +289,7 @@ describe('BeforeAfterComparisonSlider Component', () => {
     expect(slider.getAttribute('aria-valuenow')).toBe('100')
   })
 
-  it('updates slider position via range input change', () => {
+  it('updates slider position while dragging', () => {
     renderComponent(
       <BeforeAfterComparisonSlider
         beforeImage="https://example.com/before.jpg"
@@ -294,15 +297,15 @@ describe('BeforeAfterComparisonSlider Component', () => {
       />
     )
 
-    const rangeInput = container.querySelector('input[type="range"]')
+    const comparison = container.querySelector('[data-testid="before-after-slider"]')
+    comparison.getBoundingClientRect = () => ({ left: 0, width: 100 })
+
     act(() => {
-      const nativeSetter = Object.getOwnPropertyDescriptor(
-        window.HTMLInputElement.prototype,
-        'value'
-      ).set
-      nativeSetter.call(rangeInput, '75')
-      rangeInput.dispatchEvent(new Event('input', { bubbles: true }))
-      rangeInput.dispatchEvent(new Event('change', { bubbles: true }))
+      comparison.dispatchEvent(new MouseEvent('pointerdown', { clientX: 50, bubbles: true }))
+    })
+    act(() => {
+      window.dispatchEvent(new MouseEvent('pointermove', { clientX: 75 }))
+      window.dispatchEvent(new MouseEvent('pointerup'))
     })
 
     const slider = container.querySelector('[role="slider"]')

@@ -13,6 +13,9 @@ import {
   Flag,
   HelpCircle,
   Megaphone,
+  Layers,
+  Accessibility,
+  Scale,
 } from 'lucide-react'
 import { cn } from '@/utils/cn'
 import { useAuth } from '@/hooks/useAuth'
@@ -22,6 +25,7 @@ const citizenLinks = [
   { to: '/dashboard', label: 'dashboard', icon: LayoutDashboard },
   { to: '/report', label: 'newComplaint', icon: PlusCircle },
   { to: '/my-reports', label: 'myReports', icon: ClipboardList },
+  { to: '/accessibility', label: 'Accessible Routes', icon: Accessibility },
   { to: '/notifications', label: 'notifications', icon: Bell },
   { to: '/profile', label: 'profile', icon: User },
   { to: '/help', label: 'helpSupport', icon: HelpCircle },
@@ -30,9 +34,16 @@ const citizenLinks = [
 const adminLinks = [
   { to: '/admin/dashboard', label: 'dashboard', icon: Shield },
   { to: '/admin/reports', label: 'manageReports', icon: Flag },
+  { to: '/admin/utilities', label: 'Utility Intelligence', icon: Layers },
+  { to: '/admin/accessibility', label: 'Accessibility', icon: Accessibility },
+  { to: '/admin/equity', label: 'Service Equity', icon: Scale },
   { to: '/admin/broadcasts', label: 'emergencyBroadcasts', icon: Megaphone },
   { to: '/admin/notifications', label: 'notifications', icon: Bell },
   { to: '/admin/settings', label: 'settings', icon: Settings },
+]
+
+const officerLinks = [
+  { to: '/officer', label: 'dashboard', icon: ClipboardList },
 ]
 
 export function Sidebar({ className }) {
@@ -40,7 +51,8 @@ export function Sidebar({ className }) {
   const { t } = useLanguage()
   const navigate = useNavigate()
   const isAdmin = user?.role === 'admin'
-  const links = isAdmin ? adminLinks : citizenLinks
+  const isOfficer = user?.role === 'officer'
+  const links = isAdmin ? adminLinks : isOfficer ? officerLinks : citizenLinks
 
   const handleLogout = async () => {
     await logout()

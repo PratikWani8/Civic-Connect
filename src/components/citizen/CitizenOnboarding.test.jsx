@@ -348,4 +348,38 @@ describe('CitizenOnboarding Component', () => {
       localStorage.getItem('civic_onboarding_completed_user-1')
     ).toBe('true')
   })
+
+  it('marks active step with aria-current="step" and provides accessible navigation labels', async () => {
+    await renderOnboarding()
+
+    const step1 = container.querySelector('button[aria-label="Go to step 1"]')
+    const step2 = container.querySelector('button[aria-label="Go to step 2"]')
+    const step3 = container.querySelector('button[aria-label="Go to step 3"]')
+
+    expect(step1?.getAttribute('aria-current')).toBe('step')
+    expect(step2?.getAttribute('aria-current')).toBeNull()
+    expect(step3?.getAttribute('aria-current')).toBeNull()
+
+    const skipBtn = container.querySelector('button[aria-label="Skip onboarding"]')
+    const nextBtn = container.querySelector('button[aria-label="Go to next onboarding step"]')
+    expect(skipBtn).not.toBeNull()
+    expect(nextBtn).not.toBeNull()
+
+    await act(async () => {
+      nextBtn.click()
+    })
+
+    expect(step1?.getAttribute('aria-current')).toBeNull()
+    expect(step2?.getAttribute('aria-current')).toBe('step')
+
+    const backBtn = container.querySelector('button[aria-label="Go to previous onboarding step"]')
+    expect(backBtn).not.toBeNull()
+
+    await act(async () => {
+      backBtn.click()
+    })
+
+    expect(step1?.getAttribute('aria-current')).toBe('step')
+    expect(step2?.getAttribute('aria-current')).toBeNull()
+  })
 })

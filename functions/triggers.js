@@ -1,7 +1,8 @@
-import { onDocumentCreated, onDocumentUpdated } from 'firebase-functions/v2/firestore'
+import { onDocumentCreated, onDocumentUpdated, onDocumentWritten } from 'firebase-functions/v2/firestore'
 import * as functionsV1 from 'firebase-functions/v1'
 import { getApps, initializeApp } from 'firebase-admin/app'
 import { getAuth } from 'firebase-admin/auth'
+import { getFirestore } from 'firebase-admin/firestore'
 import { generateSubmissionReceiptTemplate, generateResolutionTemplate } from './templates.js'
 import { sendEmail } from './transporter.js'
 
@@ -137,6 +138,153 @@ export async function handleComplaintCreate(snapshot, context = {}, options = {}
   }
 }
 
+async function resolveSubscriberEmail(uid, options = {}) {
+  if (!uid || typeof uid !== 'string') return null
+  if (typeof options.getUserEmail === 'function') {
+    try {
+      const email = await options.getUserEmail(uid)
+      if (email) return email
+    } catch (err) {
+      console.warn('[EmailNotification] Subscriber email lookup failed:', err.code || err.message || 'unknown')
+    }
+  }
+  if (options.firestore) {
+    try {
+      const userDoc = await options.firestore.collection('users').doc(uid).get()
+      if (userDoc.exists) {
+        const userData = userDoc.data()
+        if (userData?.email) return userData.email
+      }
+    } catch (err) {
+      console.warn('[EmailNotification] Subscriber Firestore lookup failed:', err.message)
+    }
+  }
+  return null
+}
+
+/**
+ * Collects all unique subscribed upvoter/endorser/merged-reporter UIDs for an issue.
+ */
+export async function collectSubscribedUpvoterUids(data = {}, complaintId, options = {}) {
+  const uids = new Set()
+  const addList = (list) => {
+    if (!Array.isArray(list)) return
+    for (const uid of list) {
+      if (typeof uid === 'string' && uid.trim()) {
+        uids.add(uid.trim())
+      }
+    }
+  }
+
+  addList(data.upvoterUids)
+  addList(data.upvotedBy)
+  addList(data.endorsedBy)
+  addList(data.mergedReporters)
+
+  const firestore = options.firestore
+  if (firestore && complaintId) {
+    try {
+      const [upvotesSnap, endorsementsSnap] = await Promise.all([
+        firestore.collection(`issues/${complaintId}/upvotes`).get(),
+        firestore.collection(`issues/${complaintId}/endorsements`).get(),
+      ])
+      upvotesSnap?.docs?.forEach((d) => {
+        if (d?.id) uids.add(d.id)
+      })
+      endorsementsSnap?.docs?.forEach((d) => {
+        if (d?.id) uids.add(d.id)
+      })
+    } catch (err) {
+      console.warn('[EmailNotification] Subcollection upvoter lookup failed:', err.message)
+    }
+  }
+
+  if (typeof data.reportedBy === 'string' && data.reportedBy.trim()) {
+    uids.delete(data.reportedBy.trim())
+  }
+
+  return Array.from(uids)
+}
+
+/**
+ * Broadcasts resolution email and in-app/push notifications simultaneously
+ * to all subscribed upvoters when a master ticket is resolved.
+ */
+export async function broadcastResolutionToUpvoters({
+  afterData = {},
+  complaintId,
+  trackingId,
+  primaryRecipientEmail = null,
+  emailTemplate,
+  options = {},
+}) {
+  const subscriberUids = await collectSubscribedUpvoterUids(afterData, complaintId, options)
+  if (subscriberUids.length === 0) {
+    return { subscriberCount: 0, emailsSent: 0, notificationsCreated: 0 }
+  }
+
+  const emailLookups = await Promise.allSettled(
+    subscriberUids.map((uid) => resolveSubscriberEmail(uid, options))
+  )
+
+  const normalizedPrimary = primaryRecipientEmail ? String(primaryRecipientEmail).trim().toLowerCase() : null
+  const uniqueEmails = Array.from(
+    new Set(
+      emailLookups
+        .filter((res) => res.status === 'fulfilled' && res.value)
+        .map((res) => String(res.value).trim())
+        .filter((email) => !normalizedPrimary || email.toLowerCase() !== normalizedPrimary)
+    )
+  )
+
+  const emailResults = await Promise.allSettled(
+    uniqueEmails.map((email) =>
+      sendEmail(
+        {
+          to: email,
+          subject: emailTemplate.subject,
+          html: emailTemplate.html,
+          text: emailTemplate.text,
+        },
+        options.transporter,
+        options.env
+      )
+    )
+  )
+
+  const emailsSent = emailResults.filter(
+    (res) => res.status === 'fulfilled' && res.value?.success
+  ).length
+
+  let notificationsCreated = 0
+  if (options.firestore) {
+    const title = `Supported Issue Resolved (${trackingId})`
+    const message = `"${afterData.title || 'Civic Complaint'}" has been resolved with verification proof.`
+    const notifResults = await Promise.allSettled(
+      subscriberUids.map((uid) =>
+        options.firestore.collection('notifications').add({
+          recipientUid: uid,
+          recipientRole: 'citizen',
+          senderUid: afterData.resolvedBy || afterData.assignedOfficerId || 'system',
+          issueId: trackingId || complaintId,
+          type: 'consolidated_resolution_broadcast',
+          title,
+          message,
+          read: false,
+          createdAt: new Date(),
+        })
+      )
+    )
+    notificationsCreated = notifResults.filter((r) => r.status === 'fulfilled').length
+  }
+
+  return {
+    subscriberCount: subscriberUids.length,
+    emailsSent,
+    notificationsCreated,
+  }
+}
+
 /**
  * Pure handler for complaint onUpdate event
  */
@@ -190,17 +338,6 @@ export async function handleComplaintUpdate(change, context = {}, options = {}) 
       recipientEmail = await resolveRecipientEmail(beforeData, options)
     }
 
-    if (!recipientEmail) {
-      console.warn(`[EmailNotification] Complaint ${complaintId} has no recipient email. Skipping resolution notice.`)
-      return {
-        success: false,
-        skipped: true,
-        reason: 'No recipient email found',
-        complaintId,
-        trackingId,
-      }
-    }
-
     const detailUrl = complaintDetailUrl(context, trackingId, options)
     const feedbackLink = options.feedbackLink || `${detailUrl}#feedback`
     const trackingLink = options.trackingLink || detailUrl
@@ -217,7 +354,7 @@ export async function handleComplaintUpdate(change, context = {}, options = {}) 
       afterData.resolutionEvidence ||
       (afterData.resolutionPhotoUrl ? [afterData.resolutionPhotoUrl] : [])
 
-    const { subject, html, text } = generateResolutionTemplate({
+    const resolutionTemplate = generateResolutionTemplate({
       trackingId,
       complaintId,
       title: afterData.title || 'Civic Complaint',
@@ -232,25 +369,55 @@ export async function handleComplaintUpdate(change, context = {}, options = {}) 
       trackingLink,
     })
 
-    const result = await sendEmail(
-      {
-        to: recipientEmail,
-        subject,
-        html,
-        text,
-      },
-      options.transporter,
-      options.env
-    )
+    const hasPhotoProof =
+      (Array.isArray(resolutionPhotos) && resolutionPhotos.length > 0) ||
+      Boolean(afterData.resolutionProof?.downloadUrl)
+
+    const [primaryResult, upvoterBroadcast] = await Promise.all([
+      recipientEmail
+        ? sendEmail(
+            {
+              to: recipientEmail,
+              subject: resolutionTemplate.subject,
+              html: resolutionTemplate.html,
+              text: resolutionTemplate.text,
+            },
+            options.transporter,
+            options.env
+          )
+        : Promise.resolve({ success: false, skipped: true, reason: 'No primary recipient email' }),
+      hasPhotoProof || (Array.isArray(afterData.upvoterUids) && afterData.upvoterUids.length > 0) || (Array.isArray(afterData.endorsedBy) && afterData.endorsedBy.length > 0)
+        ? broadcastResolutionToUpvoters({
+            afterData,
+            complaintId,
+            trackingId,
+            primaryRecipientEmail: recipientEmail,
+            emailTemplate: resolutionTemplate,
+            options,
+          })
+        : Promise.resolve({ subscriberCount: 0, emailsSent: 0, notificationsCreated: 0 }),
+    ])
+
+    if (!recipientEmail && upvoterBroadcast.subscriberCount === 0) {
+      console.warn(`[EmailNotification] Complaint ${complaintId} has no recipient email. Skipping resolution notice.`)
+      return {
+        success: false,
+        skipped: true,
+        reason: 'No recipient email found',
+        complaintId,
+        trackingId,
+      }
+    }
 
     return {
-      success: result.success,
+      success: Boolean(primaryResult?.success || upvoterBroadcast.emailsSent > 0),
       complaintId,
       trackingId,
       recipient: recipientEmail,
-      messageId: result.messageId,
-      fallback: Boolean(result.fallback),
-      error: result.error,
+      messageId: primaryResult?.messageId,
+      fallback: Boolean(primaryResult?.fallback),
+      error: primaryResult?.error,
+      upvoterBroadcast,
     }
   } catch (error) {
     console.warn('[EmailNotification] handleComplaintUpdate failed gracefully:', error.message)
@@ -302,4 +469,41 @@ export function createV1ComplaintTriggers(customFunctions = functionsV1) {
       .onUpdate(async (change, context) => handleComplaintUpdate(change, context, issueEmailOptions())),
   }
 }
+
+/**
+ * Aggregates distributed counter shards and projects the total count onto the parent issue
+ * without exposing voter UID arrays on /issues/{issueId}.
+ */
+export function aggregateShardCounts(shardDocs = []) {
+  let total = 0
+  for (const snap of shardDocs) {
+    const data = typeof snap?.data === 'function' ? snap.data() : snap
+    const count = Number(data?.count)
+    if (Number.isFinite(count) && count > 0) {
+      total += count
+    }
+  }
+  return total
+}
+
+export async function syncIssueShardCount(issueId, shardSubcollection, targetField, customFirestore = null) {
+  if (!issueId) return null
+  const app = getApps().find(({ name }) => name === '[DEFAULT]') ?? initializeApp()
+  const firestore = customFirestore || getFirestore(app)
+  const shardsSnap = await firestore.collection(`issues/${issueId}/${shardSubcollection}`).get()
+  const total = aggregateShardCounts(shardsSnap.docs || [])
+  await firestore.doc(`issues/${issueId}`).update({ [targetField]: total })
+  return total
+}
+
+export const onEndorsementShardWritten = onDocumentWritten(
+  'issues/{issueId}/endorsementShards/{shardId}',
+  async (event) => syncIssueShardCount(event.params?.issueId, 'endorsementShards', 'endorsementCount')
+)
+
+export const onUpvoteShardWritten = onDocumentWritten(
+  'issues/{issueId}/upvoteShards/{shardId}',
+  async (event) => syncIssueShardCount(event.params?.issueId, 'upvoteShards', 'upvotesCount')
+)
+
 

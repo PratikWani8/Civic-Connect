@@ -559,4 +559,64 @@ describe('SpotlightSearchModal Component', () => {
       expect(onClose).toHaveBeenCalled()
     })
   })
+
+  describe('Keyboard shortcut conflict prevention & empty-query fallback (Issue #537)', () => {
+    it('opens modal on Cmd/Ctrl+K when focus is on a non-editable element', async () => {
+      const onOpen = vi.fn()
+      await renderModal({ isOpen: false, onOpen })
+
+      const div = document.createElement('div')
+      div.tabIndex = 0
+      document.body.appendChild(div)
+      div.focus()
+
+      await act(async () => {
+        div.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }))
+      })
+
+      expect(onOpen).toHaveBeenCalledTimes(1)
+    })
+
+    it.each(['input', 'textarea', 'select'])(
+      'does not trigger global shortcut when %s is focused',
+      async (tagName) => {
+        const onOpen = vi.fn()
+        await renderModal({ isOpen: false, onOpen })
+
+        const el = document.createElement(tagName)
+        document.body.appendChild(el)
+        el.focus()
+
+        await act(async () => {
+          el.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }))
+        })
+
+        expect(onOpen).not.toHaveBeenCalled()
+      }
+    )
+
+    it('renders deterministic empty-query fallback for empty and whitespace-only queries and clears stale results', async () => {
+      await renderModal()
+
+      const input = document.querySelector('input[type="text"]')
+      expect(document.body.textContent).toContain('No recent searches')
+
+      await act(async () => {
+        setInputValue(input, 'pothole')
+      })
+      expect(document.querySelectorAll('[role="option"]').length).toBe(1)
+
+      await act(async () => {
+        setInputValue(input, '   ')
+      })
+      expect(document.querySelectorAll('[role="option"]').length).toBe(0)
+      expect(document.body.textContent).toContain('No recent searches')
+
+      await act(async () => {
+        setInputValue(input, 'nonexistent-query-xyz')
+      })
+      expect(document.querySelectorAll('[role="option"]').length).toBe(0)
+      expect(document.body.textContent).not.toContain('No recent searches')
+    })
+  })
 })

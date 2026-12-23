@@ -106,9 +106,19 @@ function HighlightMatch({ text, query }) {
   )
 }
 
+function isEditableElement(target) {
+  if (!target || !(target instanceof Element)) return false
+  const tagName = target.tagName?.toUpperCase()
+  if (tagName === 'INPUT' || tagName === 'TEXTAREA' || tagName === 'SELECT') {
+    return true
+  }
+  return Boolean(target.isContentEditable || target.closest?.('[contenteditable="true"]'))
+}
+
 export function SpotlightSearchModal({
   isOpen,
   onClose,
+  onOpen = null,
   reports: customReports = null,
 }) {
   const { user } = useAuth()
@@ -165,6 +175,27 @@ export function SpotlightSearchModal({
       setSelectedIndex(0)
     }
   }, [isOpen, refreshRecentSearches])
+
+  // Global keyboard shortcut guard against editable elements
+  useEffect(() => {
+    if (!onOpen || isOpen) return
+
+    const handleGlobalKeyDown = (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        const activeTarget = document.activeElement || e.target
+        if (isEditableElement(e.target) || isEditableElement(activeTarget)) {
+          return
+        }
+        e.preventDefault()
+        onOpen()
+      }
+    }
+
+    document.addEventListener('keydown', handleGlobalKeyDown)
+    return () => {
+      document.removeEventListener('keydown', handleGlobalKeyDown)
+    }
+  }, [isOpen, onOpen])
 
   // Close filter popover menu on click outside
   useEffect(() => {

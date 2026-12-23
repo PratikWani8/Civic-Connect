@@ -223,6 +223,7 @@ export function ComplaintLocationMapLeaflet({
 
   return (
     <section
+      role="region"
       className={`complaint-location-map space-y-2 ${className}`}
       aria-label={t('complaintLocationMap')}
     >
@@ -237,6 +238,7 @@ export function ComplaintLocationMapLeaflet({
             variant="outline"
             size="sm"
             onClick={handleUseCurrentLocation}
+            className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
           >
             <Crosshair className="h-4 w-4 mr-2" />
             {t('mapUseCurrentLocation')}
