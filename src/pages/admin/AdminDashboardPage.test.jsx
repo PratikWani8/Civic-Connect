@@ -219,4 +219,25 @@ describe('AdminDashboardPage data loading', () => {
 
     expect(container.textContent).toContain('Analytics & Predictive Heatmap')
   })
+
+  it('shows loading UI and hides empty state while initial snapshot is loading', () => {
+    expect(container.querySelector('[role="status"][aria-label="Loading reports"]')).not.toBeNull()
+    expect(container.textContent).not.toContain('No reports submitted yet.')
+  })
+
+  it('shows empty state and hides loading UI when initial snapshot resolves empty', async () => {
+    await act(async () => rt.listeners[0].onNext({ docs: [] }))
+
+    expect(container.querySelector('[role="status"][aria-label="Loading reports"]')).toBeNull()
+    expect(container.textContent).toContain('No reports submitted yet.')
+  })
+
+  it('shows populated reports and hides loading and empty state when snapshot has complaints', async () => {
+    await act(async () => rt.listeners[0].onNext({ docs: windowDocs }))
+
+    expect(container.querySelector('[role="status"][aria-label="Loading reports"]')).toBeNull()
+    expect(container.textContent).not.toContain('No reports submitted yet.')
+    expect(container.textContent).toContain('A')
+    expect(container.textContent).toContain('B')
+  })
 })
