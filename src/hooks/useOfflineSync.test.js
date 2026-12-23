@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { submitOnlineComplaint, prepareComplaint } from '@/firebase/complaintSubmission'
 import { useOfflineSync } from './useOfflineSync'
 import { createTransactionStore } from '@/firebase/testSupport/transactionStore'
 
@@ -15,9 +16,9 @@ const runtime = vi.hoisted(() => ({
   evidenceCleanupError: null,
   cleanupCalls: [],
 }))
-vi.mock('react', () => ({ useCallback: callback => callback, useEffect() {}, useRef: current => ({ current }) }))
+vi.mock('react', () => ({ useCallback: callback => callback, useEffect() {}, useRef: current => ({ current }), useState: initial => [initial, vi.fn()] }))
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: runtime.auth.currentUser }) }))
-vi.mock('@/firebase/services', () => ({ db: {}, auth: runtime.auth }))
+vi.mock('@/firebase/services', () => ({ db: {}, auth: runtime.auth, ensureAppCheckToken: vi.fn(async () => null) }))
 vi.mock('@/firebase/storage', () => ({
   uploadComplaintPhoto: vi.fn(async (file, id) => {
     runtime.uploadCalls.push({ file, id })
@@ -47,31 +48,59 @@ vi.mock('@/firebase/storage', () => ({
     if (runtime.evidenceCleanupError) throw runtime.evidenceCleanupError
     return uploads.map(() => ({ status: 'fulfilled', value: true }))
   }),
+  listComplaintAttemptEvidence: vi.fn(async () => []),
 }))
-vi.mock('@/utils/offlineQueue', () => ({
-  getPendingComplaints: async uid => structuredClone([...runtime.pending.values()].filter(item => item.userId === uid)),
-  removeOfflineComplaint: async id => {
+vi.mock('@/utils/offlineMigration', () => ({ migrateOfflineSubmissions: async () => [] }))
+vi.mock('@/utils/offlineSyncQueue', () => ({
+  SYNC_STATES: { QUEUED: 'queued', SYNCING: 'syncing', CONFLICT: 'conflict', FAILED: 'failed' },
+  QUEUE_CHANGE_EVENT: 'civic-offline-queue-changed',
+  SYNC_STATES: { QUEUED: 'queued', SYNCING: 'syncing', FAILED: 'failed' },
+  calculateBackoffMs: vi.fn(() => 2000),
+  getPendingSubmissionsForSync: async uid => structuredClone([...runtime.pending.values()].filter(item => item.userId === uid)),
+  getQueuedSubmissions: async uid => [...runtime.pending.values()].filter(item => item.userId === uid),
+  registerBackgroundSync: vi.fn(),
+  removeSyncedSubmission: async id => {
     if (runtime.cleanupError) throw runtime.cleanupError
     runtime.pending.delete(id)
   },
-  markComplaintSyncing: async () => true,
-  markComplaintPending: async () => true,
+  updateSubmissionState: vi.fn(async () => true),
+}))
+vi.mock('@/utils/syncLock', () => ({
+  withOfflineSyncLock: async (callback, lockName = 'civic_connect_offline_sync_lock') => {
+    const request = globalThis.navigator?.locks?.request
+    if (typeof request === 'function') {
+      return request.call(globalThis.navigator.locks, lockName, { ifAvailable: true }, lock =>
+        lock ? callback() : false
+      )
+    }
+    return callback()
+  },
 }))
 vi.mock('firebase/firestore', () => ({
-  doc: (ref, ...parts) => parts.length ? parts.join('/') : `${ref}/${++runtime.id}`,
+  doc: (ref, ...parts) => ref === 'issues' ? { id: 'online' } : parts.length ? parts.join('/') : `${ref}/${++runtime.id}`,
   collection: (_db, name) => name,
   documentId: () => '__name__',
   orderBy: () => [],
   startAt: value => ['startAt', value],
   limit: () => [],
   where: (field, _op, value) => [field, value],
-  query: (name, ...filters) => ({ name, filters: Object.fromEntries(filters) }),
+  query: (name, ...filters) => ({
+    name,
+    filters: Object.fromEntries(
+      filters.filter((constraint) => Array.isArray(constraint) && constraint.length === 2)
+    ),
+  }),
   getDocsFromServer: async ({ name, filters }) => ({
     docs: runtime.store.read(`${name}/${filters.startAt}`)?.reportedBy === filters.reportedBy
       ? [{ id: filters.startAt }] : [],
   }),
-  getDocFromServer: async key => ({ exists: () => runtime.store.read(key) !== undefined }),
+  getDocFromServer: async key => ({
+    exists: () => runtime.store.read(key) !== undefined,
+    data: () => runtime.store.read(key),
+  }),
   runTransaction: (...args) => runtime.store.runTransaction(...args),
+  increment: n => n,
+  Timestamp: { fromDate: date => ({ seconds: Math.floor(date.getTime() / 1000) }) },
   serverTimestamp: () => 'server-time',
 }))
 
@@ -80,7 +109,7 @@ const issue = `issues/${entry.localId}`
 const receipt = `users/${entry.userId}/offlineComplaintReceipts/${entry.localId}`
 const counter = 'counters/issueCounter'
 const eventCount = () => runtime.store.history.filter(({ key }) => key.startsWith(`${issue}/events/`)).length
-const notices = () => runtime.store.history.filter(({ key }) => key.startsWith('notifications/')).map(({ data }) => data)
+const notices = () => runtime.store.history.filter(({ key }) => key.startsWith?.('notifications/')).map(({ data }) => data)
 
 beforeEach(() => {
   vi.stubGlobal('navigator', { onLine: true })
@@ -402,3 +431,19 @@ it('does not crash sync loop or hide transaction error if cleanup fails', async 
   expect(runtime.pending.size).toBe(1)
 })
 
+
+it('creates equivalent online and replayed reports with one notification per submission', async () => {
+  const data = { ...entry, latitude: 28.616, longitude: 77.209, title: '  Lamp ', severity: 'High' }
+  runtime.pending.set(entry.localId, data)
+  await useOfflineSync().syncComplaints()
+  const offline = runtime.store.read(issue)
+  expect(notices()).toHaveLength(1)
+  runtime.store = createTransactionStore()
+  const onlineData = { ...data }
+  delete onlineData.localId
+  await submitOnlineComplaint(prepareComplaint(onlineData))
+  const online = runtime.store.history.find(({ key }) => key.id === 'online').data
+  expect(online).toMatchObject({ title: 'Lamp', wardId: 'WARD-01', severity: 'High' })
+  expect({ ...offline, version: online.version, appliedIdempotencyKeys: online.appliedIdempotencyKeys, slaDeadline: online.slaDeadline }).toEqual(online)
+  expect(notices()).toHaveLength(1)
+})

@@ -471,4 +471,45 @@ describe('AdminReportsPage export', () => {
     expect(downloadCsv).toHaveBeenCalledTimes(1)
     expect(toast.success).toHaveBeenCalledWith('Exported 40 reports')
   })
+
+  it('shows clear-search button when query is non-empty, clears query, and restores focus to search input', async () => {
+    await emit(latest(), page(make(2)))
+
+    const searchInput = el('input[role="combobox"]')
+    expect(searchInput).not.toBeNull()
+    expect(el('button[aria-label="Clear search"]')).toBeNull()
+
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(
+        window.HTMLInputElement.prototype,
+        'value'
+      ).set
+      setter.call(searchInput, 'Report 1')
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }))
+      searchInput.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+
+    const clearBtn = el('button[aria-label="Clear search"]')
+    expect(clearBtn).not.toBeNull()
+    expect(clearBtn.getAttribute('type')).toBe('button')
+
+    clearBtn.focus()
+    expect(document.activeElement).toBe(clearBtn)
+
+    await click(clearBtn)
+
+    expect(searchInput.value).toBe('')
+    expect(el('button[aria-label="Clear search"]')).toBeNull()
+    expect(document.activeElement).toBe(searchInput)
+  })
+})
+
+describe('AdminReportsPage department scorecard', () => {
+  it('renders the Municipal Department Performance & SLA Scorecard card', async () => {
+    await emit(latest(), page(make(3)))
+
+    const scorecard = el('[data-testid="department-scorecard"]')
+    expect(scorecard).not.toBeNull()
+    expect(scorecard.textContent).toContain('Department Performance & SLA Scorecard')
+  })
 })

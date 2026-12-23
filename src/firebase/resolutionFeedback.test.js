@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { submitResolutionFeedback } from './resolutionFeedback'
+import { FEEDBACK_TAGS, submitResolutionFeedback } from './resolutionFeedback'
 
 const mocks = vi.hoisted(() => ({
   auth: { currentUser: { uid: 'citizen' } },
@@ -27,7 +27,7 @@ vi.mock('firebase/firestore', () => ({
   serverTimestamp: () => 'server-time',
 }))
 
-const input = { rating: 4, tags: ['Quick response'], comment: ' Thanks ' }
+const input = { rating: 5, tags: ['Prompt'], comment: ' Thanks ' }
 const issue = { reportedBy: 'citizen', status: 'Resolved' }
 
 beforeEach(() => {
@@ -43,7 +43,7 @@ describe('resolution feedback', () => {
   it('writes a compatible rating and selected tags', async () => {
     await submitResolutionFeedback('issue', input)
     expect(mocks.update).toHaveBeenCalledWith(undefined, {
-      feedback: { rating: 4, tags: input.tags, comment: 'Thanks', attachment: null, submittedAt: 'server-time' },
+      feedback: { rating: 5, tags: input.tags, comment: 'Thanks', attachment: null, submittedAt: 'server-time' },
       updatedAt: 'server-time',
     })
   })
@@ -59,11 +59,25 @@ describe('resolution feedback', () => {
   })
 
   it('requires authentication and validates the reaction and tags', async () => {
-    await expect(submitResolutionFeedback('issue', { ...input, rating: 0 })).rejects.toThrow('Choose a reaction')
+    await expect(submitResolutionFeedback('issue', { ...input, rating: 4 })).rejects.toThrow('Choose a satisfaction rating')
+    await expect(submitResolutionFeedback('issue', { ...input, rating: 0 })).rejects.toThrow('Choose a satisfaction rating')
+    await expect(submitResolutionFeedback('issue', { ...input, tags: ['Quick response'] })).rejects.toThrow('valid feedback tags')
     await expect(submitResolutionFeedback('issue', { ...input, tags: ['unknown'] })).rejects.toThrow('valid feedback tags')
+    expect(FEEDBACK_TAGS).toEqual(['Prompt', 'Clean Work', 'Delayed', 'Incomplete'])
     mocks.auth.currentUser = null
     await expect(submitResolutionFeedback('issue', input)).rejects.toThrow('Sign in')
     expect(mocks.run).not.toHaveBeenCalled()
+  })
+
+  it('rechecks eligibility inside the transaction and prevents a duplicate submission', async () => {
+    mocks.get.mockResolvedValue({
+      data: () => ({ ...issue, feedback: { rating: 5, tags: ['Prompt'] } }),
+    })
+
+    await expect(submitResolutionFeedback('issue', input)).rejects.toThrow(
+      'Feedback has already been submitted'
+    )
+    expect(mocks.update).not.toHaveBeenCalled()
   })
 
   it('rejects when Firestore does not commit', async () => {
@@ -120,5 +134,29 @@ describe('resolution feedback', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     await expect(submitResolutionFeedback('issue', { ...input, voice })).rejects.toBe(error)
     expect(mocks.remove).not.toHaveBeenCalled()
+  })
+})
+
+
+it('provides an unavailable error for offline submissions before opening a transaction', async () => {
+  vi.stubGlobal('navigator', { onLine: false })
+  try {
+    await expect(submitResolutionFeedback('issue', input)).rejects.toMatchObject({
+      code: 'unavailable',
+      message: 'You’re offline. Reconnect and try again.',
+    })
+    expect(mocks.run).not.toHaveBeenCalled()
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('preserves Firestore permission-denied errors for the UI to explain', async () => {
+  const error = Object.assign(new Error('Missing or insufficient permissions.'), {
+    code: 'permission-denied',
+  })
+  mocks.run.mockRejectedValueOnce(error)
+  await expect(submitResolutionFeedback('issue', input)).rejects.toMatchObject({
+    code: 'permission-denied',
   })
 })

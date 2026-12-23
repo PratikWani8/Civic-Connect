@@ -1,13 +1,16 @@
 
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { Camera, Save, Loader2, BellRing, Trophy } from 'lucide-react'
 import { doc, getDoc } from 'firebase/firestore'
+import { getCitizenComplaintExport, recordCitizenDataExport } from '@/firebase/citizenDataExport'
 import { db } from '@/firebase/services'
+import { validateProfilePhoto, uploadProfilePhoto } from '@/firebase/storage'
 import { PageHeader } from '@/components/common/PageHeader'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { PreferenceSwitch } from '@/components/ui/switch'
 import {
   Card,
   CardContent,
@@ -15,7 +18,7 @@ import {
   CardTitle,
   CardDescription,
 } from '@/components/ui/card'
-import { Avatar, AvatarFallback } from '@/components/ui/avatar'
+import { UserAvatar } from '@/components/common/UserAvatar'
 import { Separator } from '@/components/ui/separator'
 import { useAuth } from '@/hooks/useAuth'
 import {
@@ -30,44 +33,10 @@ import {
 import { useCivicGamification } from '@/hooks/useCivicGamification'
 import { BadgesShowcaseCard } from '@/components/citizen/BadgesShowcaseCard'
 import { CivicChampionLeaderboardCard } from '@/components/citizen/CivicChampionLeaderboardCard'
+import { CivicImpactCertificate } from '@/components/citizen/CivicImpactCertificate'
 import { useLanguage } from '@/contexts/LanguageContext'
 import { sanitizeText } from '@/utils/sanitize'
 import toast from 'react-hot-toast'
-
-function PreferenceSwitch({
-  label,
-  checked,
-  onChange,
-  disabled = false,
-}) {
-  return (
-    <label className="inline-flex cursor-pointer items-center">
-      <input
-        type="checkbox"
-        role="switch"
-        aria-label={label}
-        checked={checked}
-        onChange={(e) => onChange(e.target.checked)}
-        disabled={disabled}
-        className="sr-only peer"
-      />
-
-      <span
-        aria-hidden="true"
-        className={`relative h-6 w-11 rounded-full transition-colors
-          peer-focus-visible:outline peer-focus-visible:outline-2
-          peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary-600
-          peer-disabled:cursor-not-allowed peer-disabled:opacity-50
-          ${checked ? 'bg-primary-600' : 'bg-gray-300 dark:bg-gray-600'}`}
-      >
-        <span
-          className={`absolute left-1 top-1 h-4 w-4 rounded-full bg-white transition-transform
-            ${checked ? 'translate-x-5' : 'translate-x-0'}`}
-        />
-      </span>
-    </label>
-  )
-}
 
 export function ProfilePage() {
   const { user, updateUserProfile } = useAuth()
@@ -77,8 +46,15 @@ export function ProfilePage() {
   const [email] = useState(user?.email || '')
   const [phone, setPhone] = useState('')
   const [address, setAddress] = useState('')
+  const [baseline, setBaseline] = useState({
+    name: user?.name || '',
+    phone: '',
+    address: '',
+  })
+  const [errors, setErrors] = useState({})
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const fileInputRef = useRef(null)
 
   const [permissionStatus, setPermissionStatus] = useState(() =>
     getPushPermissionStatus()
@@ -89,6 +65,9 @@ export function ProfilePage() {
     DEFAULT_NOTIFICATION_PREFERENCES
   )
   const [preferencesLoading, setPreferencesLoading] = useState(true)
+  const [exportRecords, setExportRecords] = useState(null)
+  const [exportLoading, setExportLoading] = useState(false)
+  const [exporting, setExporting] = useState(false)
 
   // Live Civic Gamification & Leaderboard State
   const {
@@ -100,6 +79,25 @@ export function ProfilePage() {
     currentUserRank,
     loading: gamificationLoading,
   } = useCivicGamification(user)
+
+  // Keep local photo state synced with AuthContext updates.
+  useEffect(() => {
+    setPhotoURL(user?.photoURL || '')
+  }, [user?.photoURL])
+
+  // Revoke temporary blob preview URLs on change/unmount.
+  useEffect(() => {
+    return () => {
+      if (
+        previewUrl &&
+        previewUrl.startsWith('blob:') &&
+        typeof URL !== 'undefined' &&
+        typeof URL.revokeObjectURL === 'function'
+      ) {
+        URL.revokeObjectURL(previewUrl)
+      }
+    }
+  }, [previewUrl])
 
   // Load the user's personal profile information.
   useEffect(() => {
@@ -115,10 +113,18 @@ export function ProfilePage() {
         if (cancelled || !snap.exists()) return
 
         const data = snap.data()
+        const loadedName = data.name || user?.name || ''
+        const loadedPhone = data.phone || ''
+        const loadedAddress = data.address || ''
 
         if (data.name) setName(data.name)
-        setPhone(data.phone || '')
-        setAddress(data.address || '')
+        setPhone(loadedPhone)
+        setAddress(loadedAddress)
+        setBaseline({
+          name: loadedName,
+          phone: loadedPhone,
+          address: loadedAddress,
+        })
       })
       .catch((err) => {
         console.error('Profile load error:', err)
@@ -131,7 +137,7 @@ export function ProfilePage() {
     return () => {
       cancelled = true
     }
-  }, [user?.uid, t])
+  }, [user?.uid, user?.name, t])
 
   // Load the user's saved notification preferences.
   useEffect(() => {
@@ -161,7 +167,7 @@ export function ProfilePage() {
     return () => {
       cancelled = true
     }
-  }, [user?.uid, t])
+  }, [user?.uid, user?.name, t])
 
   // Save sound and email digest preferences.
   const handlePreferenceChange = async (key, value) => {
@@ -246,14 +252,71 @@ export function ProfilePage() {
     }
   }
 
-  const initials = user?.name
-    ? user.name
-        .split(' ')
-        .map((n) => n[0])
-        .join('')
-        .toUpperCase()
-        .slice(0, 2)
-    : 'U'
+  const displayedPhotoUrl = previewUrl || photoURL || user?.photoURL || ''
+
+  const handlePhotoButtonClick = () => {
+    if (uploadingPhoto || loading) return
+    fileInputRef.current?.click()
+  }
+
+  const handlePhotoChange = async (e) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file || uploadingPhoto) return
+
+    const validation = validateProfilePhoto(file)
+    if (!validation.valid) {
+      toast.error(validation.error)
+      return
+    }
+
+    if (!user?.uid) {
+      toast.error(t('profilePhotoUploadError'))
+      return
+    }
+
+    if (
+      typeof URL !== 'undefined' &&
+      typeof URL.createObjectURL === 'function'
+    ) {
+      setPreviewUrl(URL.createObjectURL(file))
+    }
+
+    setUploadingPhoto(true)
+
+    try {
+      const { downloadUrl } = await uploadProfilePhoto(file, user.uid)
+      await updateUserProfile({ photoURL: downloadUrl })
+      setPhotoURL(downloadUrl)
+      toast.success(t('profilePhotoUpdated'))
+    } catch (err) {
+      console.error('Profile photo upload error:', err)
+      toast.error(t('profilePhotoUploadError'))
+    } finally {
+      setUploadingPhoto(false)
+      setPreviewUrl(null)
+    }
+  }
+
+  const isDirty =
+    name !== baseline.name ||
+    phone !== baseline.phone ||
+    address !== baseline.address
+
+  const handleNameChange = (value) => {
+    setName(value)
+    if (errors.name && sanitizeText(value)) {
+      setErrors((prev) => ({ ...prev, name: undefined }))
+    }
+  }
+
+  const handlePhoneChange = (value) => {
+    setPhone(value)
+    const clean = sanitizeText(value)
+    if (errors.phone && (!clean || /^[\d\s()+.-]{7,20}$/.test(clean))) {
+      setErrors((prev) => ({ ...prev, phone: undefined }))
+    }
+  }
 
   const handleSave = async (e) => {
     e.preventDefault()
@@ -264,16 +327,23 @@ export function ProfilePage() {
     const cleanPhone = sanitizeText(phone)
     const cleanAddress = sanitizeText(address)
 
+    const nextErrors = {}
+
     if (!cleanName) {
-      toast.error(t('profileEnterName'))
-      return
+      nextErrors.name = t('profileEnterName')
     }
 
     if (cleanPhone && !/^[\d\s()+.-]{7,20}$/.test(cleanPhone)) {
-      toast.error(t('profileInvalidPhone'))
+      nextErrors.phone = t('profileInvalidPhone')
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setErrors(nextErrors)
+      toast.error(nextErrors.name || nextErrors.phone)
       return
     }
 
+    setErrors({})
     setSaving(true)
 
     try {
@@ -284,6 +354,13 @@ export function ProfilePage() {
       })
 
       setName(cleanName)
+      setPhone(cleanPhone)
+      setAddress(cleanAddress)
+      setBaseline({
+        name: cleanName,
+        phone: cleanPhone,
+        address: cleanAddress,
+      })
       toast.success(t('profileUpdated'))
     } catch (err) {
       console.error('Profile save error:', err)
@@ -293,6 +370,49 @@ export function ProfilePage() {
     }
   }
 
+  const handlePreviewExport = async () => {
+    if (!user?.uid || exportLoading || exporting) return
+    setExportLoading(true)
+    setExportRecords(null)
+    try {
+      const records = await getCitizenComplaintExport(user.uid)
+      setExportRecords(records)
+      if (records.length === 0) toast.success('No complaints found in your account.')
+    } catch (error) {
+      console.error('Complaint export preview failed:', error)
+      toast.error(error.message || 'Could not prepare your export.')
+    } finally {
+      setExportLoading(false)
+    }
+  }
+
+  const handleDownloadExport = async () => {
+    if (!user?.uid || !Array.isArray(exportRecords) || exporting) return
+    setExporting(true)
+    try {
+      await recordCitizenDataExport(user.uid, exportRecords.length)
+      const payload = {
+        schemaVersion: 1,
+        exportedAt: new Date().toISOString(),
+        complaints: exportRecords,
+      }
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `my-complaints-${new Date().toISOString().slice(0, 10)}.json`
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      URL.revokeObjectURL(url)
+      toast.success('Your complaint data has been exported.')
+    } catch (error) {
+      console.error('Complaint export failed:', error)
+      toast.error(error.message || 'Could not export your data. Please try again.')
+    } finally {
+      setExporting(false)
+    }
+  }
   return (
     <div>
       <PageHeader
@@ -304,29 +424,62 @@ export function ProfilePage() {
         {/* User Identity Header Card */}
         <Card>
           <CardContent className="p-6">
-            <div className="flex items-center gap-6">
-              <div className="relative">
-                <Avatar className="h-20 w-20">
-                  <AvatarFallback className="bg-primary-100 text-primary-700 dark:bg-primary-900/30 dark:text-primary-300 text-xl font-semibold">
-                    {initials}
-                  </AvatarFallback>
-                </Avatar>
+            <div className="flex items-center gap-4 sm:gap-6">
+              <div className="relative shrink-0">
+                <UserAvatar
+                  src={displayedPhotoUrl}
+                  name={user?.name}
+                  alt={
+                    user?.name
+                      ? `${user.name} ${t('profilePhotoAlt')}`
+                      : t('profilePhotoAlt')
+                  }
+                  className="h-20 w-20 ring-1 ring-gray-200 dark:ring-gray-700"
+                  fallbackClassName="bg-primary-100 text-primary-700 dark:bg-primary-900/30 dark:text-primary-300 text-xl font-semibold"
+                />
+
+                {uploadingPhoto && (
+                  <div
+                    className="absolute inset-0 flex items-center justify-center rounded-full bg-black/40"
+                    aria-hidden="true"
+                  >
+                    <Loader2 className="h-5 w-5 animate-spin text-white" />
+                  </div>
+                )}
+
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  aria-label={t('profileUploadPhoto')}
+                  tabIndex={-1}
+                  onChange={handlePhotoChange}
+                  disabled={uploadingPhoto || loading}
+                  className="sr-only"
+                />
 
                 <button
                   type="button"
+                  onClick={handlePhotoButtonClick}
+                  disabled={uploadingPhoto || loading}
                   aria-label={t('profileUploadPhoto')}
-                  className="absolute -bottom-1 -right-1 flex h-7 w-7 items-center justify-center rounded-full bg-primary-600 text-white shadow-sm hover:bg-primary-700 transition-colors"
+                  aria-busy={uploadingPhoto}
+                  className="absolute -bottom-1 -right-1 flex h-7 w-7 items-center justify-center rounded-full border-2 border-white bg-primary-600 text-white shadow-sm transition-colors hover:bg-primary-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600 disabled:cursor-not-allowed disabled:opacity-60 dark:border-gray-900"
                 >
-                  <Camera className="h-3.5 w-3.5" />
+                  {uploadingPhoto ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
                 </button>
               </div>
 
-              <div>
-                <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
+              <div className="min-w-0">
+                <h2 className="truncate text-lg font-semibold text-gray-900 dark:text-white">
                   {user?.name}
                 </h2>
 
-                <p className="text-sm text-gray-500 dark:text-gray-400">
+                <p className="break-all text-sm text-gray-500 dark:text-gray-400 sm:break-normal sm:truncate">
                   {user?.email}
                 </p>
 
@@ -354,7 +507,14 @@ export function ProfilePage() {
           loading={gamificationLoading}
         />
 
-        {/* Civic Champions Monthly Leaderboard Card */}
+        {/* Neighborhood Impact Certificate */}
+        <CivicImpactCertificate
+          userName={user?.name || name}
+          stats={gamificationStats}
+          score={score}
+          rank={currentUserRank}
+          badges={badges}
+        />
         <CivicChampionLeaderboardCard
           leaderboard={leaderboard}
           currentUserRank={currentUserRank}
@@ -363,10 +523,73 @@ export function ProfilePage() {
           loading={gamificationLoading}
         />
 
-        {/* Personal Information Form Card */}
         <Card>
           <CardHeader>
+            <CardTitle>Privacy &amp; Your Data</CardTitle>
+            <CardDescription>
+              Preview and download a JSON copy of complaints submitted from your account.
+              Only complaint records submitted from your account are included.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="flex flex-wrap gap-3">
+              <Button type="button" variant="outline" onClick={handlePreviewExport}
+                disabled={!user?.uid || exportLoading || exporting}>
+                {exportLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                {exportLoading ? 'Preparing preview…' : 'Preview my data'}
+              </Button>
+              <Button type="button" onClick={handleDownloadExport}
+                disabled={!Array.isArray(exportRecords) || exporting || exportLoading}>
+                {exporting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                {exporting ? 'Exporting…' : 'Download JSON'}
+              </Button>
+            </div>
+
+            {Array.isArray(exportRecords) && (
+              <div className="space-y-2 rounded-lg border border-gray-200 p-3 dark:border-gray-700">
+                <p className="text-sm font-medium text-gray-900 dark:text-white">
+                  Preview: {exportRecords.length} complaint{exportRecords.length === 1 ? '' : 's'}
+                </p>
+                {exportRecords.length === 0 ? (
+                  <p className="text-sm text-gray-500 dark:text-gray-400">
+                    There are no complaints associated with your account yet.
+                  </p>
+                ) : (
+                  <div className="max-h-72 space-y-3 overflow-y-auto">
+                    {exportRecords.map((record) => (
+                      <div key={record.id} className="rounded-md bg-gray-50 p-3 text-sm dark:bg-gray-900">
+                        <p className="font-medium text-gray-900 dark:text-white">
+                          {record.complaintId} · {record.category || 'Uncategorized'}
+                        </p>
+                        <p className="mt-1 text-gray-700 dark:text-gray-300">{record.title}</p>
+                        <p className="mt-1 text-gray-500 dark:text-gray-400">
+                          Status: {record.status || 'Unknown'} · Submitted: {record.createdAt || 'Unavailable'}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="space-y-1 text-xs text-gray-500 dark:text-gray-400">
+              <p>Export activity is recorded for security auditing. The audit stores only the export format, record count, and timestamp.</p>
+              <p>Complaint records are retained according to applicable municipal and platform requirements. To request deletion, contact the municipal administrator through the app. Some records may need to be retained for legal or operational reasons.</p>
+            </div>
+          </CardContent>
+        </Card>
+        {/* Personal Information Form Card */}
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between gap-2">
             <CardTitle>{t('profilePersonalInformation')}</CardTitle>
+            {isDirty && (
+              <span
+                role="status"
+                className="text-xs font-medium text-amber-700 dark:text-amber-400"
+              >
+                Unsaved changes
+              </span>
+            )}
           </CardHeader>
 
           <CardContent>
@@ -376,9 +599,20 @@ export function ProfilePage() {
                 <Input
                   id="fullName"
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  onChange={(e) => handleNameChange(e.target.value)}
                   disabled={loading}
+                  aria-invalid={errors.name ? 'true' : undefined}
+                  aria-describedby={errors.name ? 'fullName-error' : undefined}
                 />
+                {errors.name && (
+                  <p
+                    id="fullName-error"
+                    role="alert"
+                    className="text-xs text-red-600 dark:text-red-400"
+                  >
+                    {errors.name}
+                  </p>
+                )}
               </div>
 
               <div className="space-y-2">
@@ -399,9 +633,20 @@ export function ProfilePage() {
                   id="phone"
                   placeholder={t('profilePhonePlaceholder')}
                   value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
+                  onChange={(e) => handlePhoneChange(e.target.value)}
                   disabled={loading}
+                  aria-invalid={errors.phone ? 'true' : undefined}
+                  aria-describedby={errors.phone ? 'phone-error' : undefined}
                 />
+                {errors.phone && (
+                  <p
+                    id="phone-error"
+                    role="alert"
+                    className="text-xs text-red-600 dark:text-red-400"
+                  >
+                    {errors.phone}
+                  </p>
+                )}
               </div>
 
               <div className="space-y-2">

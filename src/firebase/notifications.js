@@ -1,7 +1,11 @@
-import { collection, addDoc, doc, serverTimestamp, updateDoc, writeBatch } from 'firebase/firestore'
+import {
+  collection, collectionGroup, addDoc, doc, query, where, onSnapshot,
+  serverTimestamp, updateDoc, writeBatch, runTransaction,
+} from 'firebase/firestore'
 import { getMessaging, getToken, onMessage, isSupported } from 'firebase/messaging'
 import app, { db } from './services'
 import firebaseConfig from './config'
+import { cleanupLegacyRootServiceWorkers } from '@/utils/pwaRegistration'
 
 function buildNotification({
   recipientUid = null,
@@ -11,6 +15,7 @@ function buildNotification({
   type,
   title,
   message,
+  priority,
 }) {
   return {
     recipientUid,
@@ -22,6 +27,7 @@ function buildNotification({
     message,
     read: false,
     createdAt: serverTimestamp(),
+    ...(priority ? { priority } : {}),
   }
 }
 
@@ -55,6 +61,67 @@ export async function markAllNotificationsAsRead(notificationIds, customDb = db)
       )
     )
   }
+}
+
+const receiptRef = (customDb, notificationId, adminUid) =>
+  doc(customDb, 'notifications', notificationId, 'receipts', adminUid)
+
+export function applyAdminReceipts(notifications, receipts) {
+  return notifications.map((notification) => {
+    const receipt = receipts[notification.id]
+    return {
+      ...notification,
+      read: Boolean(receipt?.readAt),
+      acknowledgedAt: receipt?.acknowledgedAt ?? null,
+      acknowledgedBy: receipt?.acknowledgedBy ?? null,
+    }
+  })
+}
+
+export function subscribeAdminReceipts(adminUid, onReceipts, onError, customDb = db) {
+  if (!adminUid) return () => {}
+  const receiptsQuery = query(
+    collectionGroup(customDb, 'receipts'),
+    where('adminUid', '==', adminUid)
+  )
+  return onSnapshot(receiptsQuery, (snapshot) => {
+    const receipts = {}
+    snapshot.docs.forEach((receipt) => {
+      const notificationId = receipt.ref.parent.parent?.id
+      if (notificationId) receipts[notificationId] = receipt.data()
+    })
+    onReceipts(receipts)
+  }, onError)
+}
+
+export async function markAdminNotificationsAsRead(notificationIds, adminUid, customDb = db) {
+  if (!adminUid || !Array.isArray(notificationIds) || notificationIds.length === 0) return
+  // Firestore batches permit at most 500 writes; leave room for future metadata.
+  for (let i = 0; i < notificationIds.length; i += 400) {
+    const batch = writeBatch(customDb)
+    notificationIds.slice(i, i + 400).forEach((id) => {
+      batch.set(receiptRef(customDb, id, adminUid), {
+        adminUid,
+        readAt: serverTimestamp(),
+      }, { merge: true })
+    })
+    await batch.commit()
+  }
+}
+
+export async function acknowledgeAdminNotification(notificationId, adminUid, customDb = db) {
+  if (!notificationId || !adminUid) return
+  const ref = receiptRef(customDb, notificationId, adminUid)
+  await runTransaction(customDb, async (transaction) => {
+    const existing = await transaction.get(ref)
+    if (existing.exists() && existing.data().acknowledgedAt) return
+    transaction.set(ref, {
+      adminUid,
+      readAt: serverTimestamp(),
+      acknowledgedAt: serverTimestamp(),
+      acknowledgedBy: adminUid,
+    }, { merge: true })
+  })
 }
 
 let messagingPromise = null
@@ -115,6 +182,30 @@ export function showNativeNotification({ title, message, url, issueId }) {
   }
 }
 
+export const FIREBASE_MESSAGING_SW_SCOPE = '/firebase-cloud-messaging-push-scope'
+const SCOPED_PUSH_MIGRATION_PREFIX = 'civic-connect-fcm-scope-v1-'
+
+export function markScopedPushTokenSynced(userUid) {
+  if (!userUid) return
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(`${SCOPED_PUSH_MIGRATION_PREFIX}${userUid}`, '1')
+    }
+  } catch {
+    // Ignore storage access restrictions
+  }
+}
+
+export function isScopedPushTokenSynced(userUid) {
+  if (!userUid) return false
+  try {
+    return typeof localStorage !== 'undefined' &&
+      localStorage.getItem(`${SCOPED_PUSH_MIGRATION_PREFIX}${userUid}`) === '1'
+  } catch {
+    return false
+  }
+}
+
 export async function requestPushPermission(userUid) {
   if (typeof Notification === 'undefined') {
     return { status: 'unsupported' }
@@ -137,6 +228,11 @@ export async function requestPushPermission(userUid) {
 
     let registration = undefined
     if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      await cleanupLegacyRootServiceWorkers({
+        serviceWorker: navigator.serviceWorker,
+        cachesApi: null,
+      })
+
       const swParams = new URLSearchParams()
       if (firebaseConfig.messagingSenderId) swParams.set('messagingSenderId', firebaseConfig.messagingSenderId)
       if (firebaseConfig.projectId) swParams.set('projectId', firebaseConfig.projectId)
@@ -145,7 +241,10 @@ export async function requestPushPermission(userUid) {
 
       const queryStr = swParams.toString()
       const swUrl = queryStr ? `/firebase-messaging-sw.js?${queryStr}` : '/firebase-messaging-sw.js'
-      registration = await navigator.serviceWorker.register(swUrl)
+      // Isolate FCM to its dedicated push scope so it never competes with the root PWA service worker ('/').
+      registration = await navigator.serviceWorker.register(swUrl, {
+        scope: FIREBASE_MESSAGING_SW_SCOPE,
+      })
     }
 
     const vapidKey = import.meta.env?.VITE_FIREBASE_VAPID_KEY
@@ -160,6 +259,7 @@ export async function requestPushPermission(userUid) {
         pushNotificationsEnabled: true,
         updatedAt: serverTimestamp(),
       })
+      markScopedPushTokenSynced(userUid)
     }
 
     return { status: 'granted', token }

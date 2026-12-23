@@ -14,7 +14,7 @@ vi.mock('@/hooks/useAuth', () => ({
   useAuth: () => ({ user: { uid: 'citizen-1', name: 'Citizen' } }),
 }))
 
-vi.mock('@/firebase/services', () => ({ db: {} }))
+vi.mock('@/firebase/services', () => ({ db: {}, ensureAppCheckToken: vi.fn(async () => null) }))
 
 vi.mock('@/firebase/endorseComplaint', () => ({
   endorseComplaint: vi.fn(),
@@ -39,6 +39,10 @@ vi.mock('@/firebase/storage', () => ({
   uploadComplaintAudio: vi.fn(),
 }))
 
+vi.mock('@/utils/aiTriage', () => ({
+  analyzeComplaintPhoto: vi.fn(async () => null),
+}))
+
 vi.mock('@/utils/ocr', async (importOriginal) => {
   const actual = await importOriginal()
 
@@ -53,6 +57,7 @@ vi.mock('@/components/citizen/VoiceRecorder', () => ({
 }))
 
 vi.mock('react-router-dom', () => ({
+  useSearchParams: () => [new URLSearchParams()],
   useNavigate: () => mockNavigate,
   Link: ({ children }) => children,
 }))

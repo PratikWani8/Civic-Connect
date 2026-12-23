@@ -4,6 +4,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ComplaintAuditTimeline } from './ComplaintAuditTimeline'
+import { buildChainedComplaintEvent, GENESIS_AUDIT_HASH } from '@/firebase/complaintEvents'
 import * as firestore from 'firebase/firestore'
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
@@ -340,5 +341,65 @@ describe('ComplaintAuditTimeline', () => {
     expect(container.textContent).toContain('System / Unspecified Actor')
     // No role badges rendered
     expect(container.querySelectorAll('.badge-secondary')).toHaveLength(0)
+  })
+
+  it('displays Audit Trail Verified badge for valid hash-chained events and Integrity Mismatch when tampered', async () => {
+    const e1 = await buildChainedComplaintEvent({
+      sequence: 1,
+      prevHash: GENESIS_AUDIT_HASH,
+      timestamp: 1000,
+      actorUid: 'admin-1',
+      action: 'Complaint submitted',
+      newStatus: 'Pending',
+      remarks: 'Submitted',
+    })
+
+    await act(async () => {
+      renderComponent(
+        <ComplaintAuditTimeline
+          complaint={{ auditChainHeadHash: e1.eventHash }}
+          events={[{ id: 'e1', ...e1 }]}
+        />
+      )
+    })
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20))
+    })
+    expect(container.textContent).toContain('Audit Trail Verified')
+
+    await act(async () => {
+      renderComponent(
+        <ComplaintAuditTimeline
+          complaint={{ auditChainHeadHash: e1.eventHash }}
+          events={[{ id: 'e1', ...e1, remarks: 'Tampered remarks' }]}
+        />
+      )
+    })
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20))
+    })
+    expect(container.textContent).toContain('Integrity Mismatch')
+    const diagnostics = container.querySelector('[data-testid="audit-tamper-diagnostics"]')
+    expect(diagnostics).not.toBeNull()
+    expect(diagnostics.textContent).toContain('Payload hash mismatch')
+    expect(container.querySelector('[data-testid="export-audit-proof-btn"]')).not.toBeNull()
+  })
+
+  it('shows Legacy / Unchained badge when events lack cryptographic hashes', async () => {
+    await act(async () => {
+      renderComponent(
+        <ComplaintAuditTimeline
+          complaint={{ id: 'legacy-1' }}
+          events={[{ id: '1', action: 'Complaint submitted', timestamp: 1000 }]}
+        />
+      )
+    })
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20))
+    })
+
+    const legacyBadge = container.querySelector('[data-testid="audit-legacy-badge"]')
+    expect(legacyBadge).not.toBeNull()
+    expect(legacyBadge.textContent).toContain('Legacy / Unchained')
   })
 })

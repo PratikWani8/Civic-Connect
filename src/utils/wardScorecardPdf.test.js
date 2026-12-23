@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import { generateWardScorecardsPdf } from './wardScorecardPdf'
 
 describe('generateWardScorecardsPdf', () => {
@@ -50,8 +50,11 @@ describe('generateWardScorecardsPdf', () => {
     const doc = generateWardScorecardsPdf({
       wardScorecards: mockScorecards,
       citywideSummary: mockCitywide,
+      coverage: { status: 'Partial', evaluated: 10, filters: {}, period: 'All dates', policyVersion: '1.0.0' },
     })
 
+    expect(doc.output()).toContain('Policy v1.0.0')
+    expect(doc.output()).toContain('Partial')
     expect(doc).toBeDefined()
     expect(typeof doc.save).toBe('function')
     expect(doc.getNumberOfPages()).toBeGreaterThanOrEqual(1)

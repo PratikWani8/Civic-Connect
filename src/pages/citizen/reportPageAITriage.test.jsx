@@ -32,6 +32,7 @@ const mocks = vi.hoisted(() => {
 })
 
 vi.mock('react-router-dom', () => ({
+  useSearchParams: () => [new URLSearchParams()],
   useNavigate: () => mocks.navigate,
   Link: ({ children, to }) => <a href={to}>{children}</a>,
 }))
@@ -77,6 +78,7 @@ vi.mock('@/components/common/ComplaintLocationMap', () => ({
 
 vi.mock('@/firebase/services', () => ({
   db: {},
+  ensureAppCheckToken: vi.fn(async () => null),
 }))
 
 vi.mock('firebase/firestore', () => ({
@@ -87,6 +89,7 @@ vi.mock('firebase/firestore', () => ({
   query: vi.fn(),
   where: vi.fn(),
   getDocs: vi.fn(async () => ({ docs: [], forEach: vi.fn() })),
+  getDocFromServer: vi.fn(async () => ({ exists: () => false, data: () => ({}) })),
 }))
 
 vi.mock('@/firebase/complaintId', () => ({

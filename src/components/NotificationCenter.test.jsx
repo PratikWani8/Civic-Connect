@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NotificationCenter } from './NotificationCenter'
 import { LanguageProvider } from '@/contexts/LanguageContext'
 import { resolveCitizenComplaintDocumentId } from '@/firebase/complaintReferences'
+import { writeBatch } from 'firebase/firestore'
+import { getPushPermissionStatus } from '@/firebase/notifications'
 import toast from 'react-hot-toast'
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
@@ -42,7 +44,7 @@ vi.mock('firebase/firestore', () => ({
   collection: vi.fn(),
   query: vi.fn(),
   where: vi.fn(),
-  doc: vi.fn(),
+  doc: vi.fn((_db, collection, id) => [collection, id].join('/')),
   writeBatch: vi.fn(() => ({
     update: vi.fn(),
     commit: vi.fn().mockResolvedValue(),
@@ -95,7 +97,7 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
-function renderComponent() {
+function renderComponent(items = mockNotifications) {
   act(() => {
     root.render(
       <LanguageProvider>
@@ -108,7 +110,7 @@ function renderComponent() {
   if (mockSnapshotCallback) {
     act(() => {
       mockSnapshotCallback({
-        docs: mockNotifications.map((n) => ({
+        docs: items.map((n) => ({
           id: n.id,
           data: () => n,
         })),
@@ -116,6 +118,24 @@ function renderComponent() {
     })
   }
 }
+
+describe('NotificationCenter inbox', () => {
+  it('shows an empty inbox and offers push setup when permission is undecided', () => {
+    getPushPermissionStatus.mockReturnValueOnce('default')
+    renderComponent([])
+    expect(container.textContent).toContain("You're All Caught Up!")
+    expect(container.textContent).toContain('Enable Browser Push Notifications')
+    expect(writeBatch).not.toHaveBeenCalled()
+  })
+
+  it('marks only unread notifications as read when the inbox opens', () => {
+    renderComponent()
+    const batch = writeBatch.mock.results[0].value
+    expect(batch.update).toHaveBeenCalledTimes(1)
+    expect(batch.update).toHaveBeenCalledWith('notifications/n-1', { read: true })
+    expect(batch.commit).toHaveBeenCalledTimes(1)
+  })
+})
 
 describe('NotificationCenter Keyboard Accessibility (Issue #284)', () => {
   it('renders interactive notification with complaint ID as a native button with accessible name', () => {

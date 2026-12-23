@@ -1,3 +1,4 @@
+import { coverageText } from './municipalAnalytics'
 import { jsPDF } from 'jspdf'
 import autoTable from 'jspdf-autotable'
 import { formatDateStamp } from './csv'
@@ -12,14 +13,14 @@ const MARGIN = 14
  * @param {Object} params
  * @param {Array<Object>} params.wardScorecards
  * @param {Object} params.citywideSummary
- * @param {Object} [params.filters]
+ * @param {Object} [params.coverage]
  * @param {Date} [params.now=new Date()]
  * @returns {jsPDF}
  */
 export function generateWardScorecardsPdf({
   wardScorecards = [],
   citywideSummary = {},
-  filters = {},
+  coverage,
   now = new Date(),
 }) {
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' })
@@ -40,6 +41,13 @@ export function generateWardScorecardsPdf({
 
   // 2. Executive Key Metrics Banner
   let y = 32
+  if (coverage) {
+    doc.setTextColor(60, 60, 60)
+    doc.setFontSize(8)
+    const lines = doc.splitTextToSize(toPdfText(coverageText(coverage)), pageWidth - 2 * MARGIN)
+    doc.text(lines, MARGIN, y)
+    y += lines.length * 4 + 3
+  }
   doc.setTextColor(30, 30, 30)
   doc.setFont('helvetica', 'bold')
   doc.setFontSize(11)
@@ -61,10 +69,10 @@ export function generateWardScorecardsPdf({
       [
         citywideSummary.totalComplaints ?? 0,
         citywideSummary.resolvedComplaints ?? 0,
-        `${citywideSummary.averageResolutionTimeHours ?? 0} hrs`,
-        `${citywideSummary.slaComplianceRate ?? 100}%`,
-        `${citywideSummary.citizenSatisfactionStars ?? 4.0} / 5.0`,
-        `${citywideSummary.citywideHealthScore ?? 80} / 100`,
+        `${citywideSummary.averageResolutionTimeHours ?? 'N/A'} hrs`,
+        `${citywideSummary.slaComplianceRate ?? 'N/A'}%`,
+        `${citywideSummary.citizenSatisfactionStars ?? 'N/A'} / 5.0`,
+        `${citywideSummary.citywideHealthScore ?? 'N/A'} / 100`,
       ],
     ],
     theme: 'grid',
@@ -101,10 +109,10 @@ export function generateWardScorecardsPdf({
     toPdfText(w.zoneName),
     w.totalIssues,
     w.resolvedIssues,
-    w.averageResolutionTimeHours,
-    `${w.slaComplianceRate}%`,
-    `${w.citizenSatisfactionStars}`,
-    w.healthScore,
+    w.averageResolutionTimeHours ?? 'N/A',
+    `${w.slaComplianceRate ?? 'N/A'}%`,
+    `${w.citizenSatisfactionStars ?? (w.fallbackStars ? 'Fallback ' + w.fallbackStars : 'N/A')}`,
+    w.healthScore ?? 'N/A',
     w.healthGrade,
     toPdfText(w.budgetPriority),
   ])
@@ -141,11 +149,10 @@ export function generateWardScorecardsPdf({
     const distressed = citywideSummary.mostDistressedWard
     const top = citywideSummary.topPerformingWard
 
-    const adviceText = [
-      `1. Priority Resource Infusion: Ward ${distressed?.wardId || 'WARD-01'} (${distressed?.wardName || ''}) shows the highest infrastructure deficit with a Health Score of ${distressed?.healthScore ?? 0} and ART of ${distressed?.averageResolutionTimeHours ?? 0}h. Immediate allocation of emergency roadworks and sanitation contractors is recommended.`,
-      `2. Benchmark Model: Ward ${top?.wardId || ''} (${top?.wardName || ''}) achieved Grade ${top?.healthGrade || 'A'} with an SLA compliance rate of ${top?.slaComplianceRate ?? 100}%. Allocate efficiency incentives to sustain rapid response times.`,
-      `3. Infrastructure Backlog Focus: Reallocate 30-35% of discretionary civic capital towards primary backlogs in water distribution and road repaving across Grade C and D wards.`,
-    ]
+    const adviceText = distressed && top ? [
+      'Lowest score - ' + distressed.wardId + ' - ' + (distressed.budgetRecommendation ?? distressed.budgetPriority),
+      'Highest score - ' + top.wardId + ' - ' + (top.budgetRecommendation ?? top.budgetPriority),
+    ] : ['Insufficient data for budget guidance.']
 
     let lineY = y + 5
     for (const line of adviceText) {

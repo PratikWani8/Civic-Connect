@@ -21,6 +21,10 @@ vi.mock('react', async original => ({
 vi.mock('react-router-dom', () => ({ useParams: () => ({ id: 'legacy' }), useNavigate: () => vi.fn() }))
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { uid: 'admin-1' } }) }))
 vi.mock('@/firebase/services', () => ({ db: {}, auth: { currentUser: { uid: 'admin-1' } } }))
+vi.mock('@/firebase/adminAudit', () => ({
+  logAdminAudit: vi.fn().mockResolvedValue(undefined),
+  subscribeToAdminAudit: () => vi.fn(),
+}))
 vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: vi.fn() } }))
 vi.mock('firebase/firestore', () => ({
   doc: (_db, ...parts) => parts.join('/'),
@@ -36,6 +40,7 @@ vi.mock('firebase/firestore', () => ({
   },
   getDoc: async () => ({ exists: () => false }),
   serverTimestamp: vi.fn(), collection: vi.fn(), addDoc: vi.fn(),
+  query: vi.fn(), where: vi.fn(), increment: (n) => n,
 }))
 vi.mock('@/contexts/LanguageContext', () => ({
   useLanguage: () => ({
@@ -78,10 +83,10 @@ it('does not replace newer snapshot metadata with a delayed transaction result',
   let release
   runtime.delivery = new Promise(resolve => { release = resolve })
   const instance = mount()
-  runtime.listeners[0](snapshot(runtime.store.read('issues/legacy')))
+  runtime.listeners.at(-1)(snapshot(runtime.store.read('issues/legacy')))
   await flush()
   const committed = runtime.store.read('issues/legacy')
-  runtime.listeners[0](snapshot({ ...committed, title: 'Updated lamp', status: 'In Progress' }))
+  runtime.listeners.at(-1)(snapshot({ ...committed, title: 'Updated lamp', status: 'In Progress' }))
   release()
   await flush()
   const rendered = text(instance.render())
@@ -94,12 +99,12 @@ it('ignores async completion and queued snapshots after unmount', async () => {
   let release
   runtime.delivery = new Promise(resolve => { release = resolve })
   const instance = mount()
-  runtime.listeners[0](snapshot(runtime.store.read('issues/legacy')))
+  runtime.listeners.at(-1)(snapshot(runtime.store.read('issues/legacy')))
   await flush()
   instance.cleanups.forEach(cleanup => cleanup?.())
   const before = structuredClone(instance.values)
   release()
-  runtime.listeners[0](snapshot({ title: 'Stale callback', status: 'Resolved' }))
+  runtime.listeners.at(-1)(snapshot({ title: 'Stale callback', status: 'Resolved' }))
   await flush()
   expect(instance.values).toEqual(before)
 })
@@ -123,10 +128,10 @@ it('two admin instances and a delayed missing-ID snapshot cannot renumber a tick
 it('offers explicit retry after failure without a snapshot retry loop', async () => {
   runtime.store.failCommit = new Error('permission-denied')
   const instance = mount(), initial = runtime.store.read('issues/legacy')
-  runtime.listeners[0](snapshot(initial))
+  runtime.listeners.at(-1)(snapshot(initial))
   await flush()
   const attempts = runtime.store.attempts
-  runtime.listeners[0](snapshot(initial))
+  runtime.listeners.at(-1)(snapshot(initial))
   await flush()
   expect(runtime.store.attempts).toBe(attempts)
   const retry = nodes(instance.render()).find(node => node.props.onClick && text(node).includes('Retry ticket ID'))

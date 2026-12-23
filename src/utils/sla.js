@@ -246,7 +246,9 @@ export function computeSlaStatus(
     }
   }
 
-  const effectiveDeadlineMs = parseTimestamp(complaint.effectiveSlaDeadline)
+  const effectiveDeadlineMs =
+    parseTimestamp(complaint.effectiveSlaDeadline) ||
+    parseTimestamp(complaint.slaDeadline)
   const targetMs = effectiveDeadlineMs || (createdAtMs + durationHours * 3600000)
   const targetDate = new Date(targetMs)
   const statusLower = (complaint.status || '').toLowerCase()

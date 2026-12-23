@@ -1,19 +1,24 @@
 
-import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage'
+import { listAll, ref, uploadBytes, uploadBytesResumable, getBytes, getDownloadURL, deleteObject } from 'firebase/storage'
+import { ref, uploadBytes, uploadBytesResumable, getBytes, getDownloadURL, deleteObject, listAll } from 'firebase/storage'
 import { storage } from './services'
+import { compressImage } from '@/utils/imageCompression'
 
 export const MAX_PHOTO_SIZE_BYTES = 5 * 1024 * 1024 // 5MB
 export const ALLOWED_PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/jpg']
 
-/**
- * Validates a photo file for complaint attachment.
- * - Must be within 5MB limit
- * - Must be image/jpeg or image/png format
- *
- * @param {File} file
- * @returns {{ valid: boolean, error?: string }}
- */
-export function validateComplaintPhoto(file) {
+export const MAX_PROFILE_PHOTO_SIZE_BYTES = 2 * 1024 * 1024 // 2MB
+export const ALLOWED_PROFILE_PHOTO_TYPES = [
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+]
+
+function validateImageFile(
+  file,
+  { maxSizeBytes, allowedTypes, allowedExtensions, formatError, sizeError }
+) {
   if (!file) {
     return { valid: false, error: 'Please select a photo file.' }
   }
@@ -28,24 +33,61 @@ export function validateComplaintPhoto(file) {
   const normalizedType = (file.type || '').toLowerCase()
   const ext = (file.name || '').split('.').pop()?.toLowerCase()
   const isAllowedType =
-    ALLOWED_PHOTO_TYPES.includes(normalizedType) ||
-    (!normalizedType && ['jpg', 'jpeg', 'png'].includes(ext))
+    allowedTypes.includes(normalizedType) ||
+    (!normalizedType && allowedExtensions.includes(ext))
 
   if (!isAllowedType) {
     return {
       valid: false,
-      error: 'Invalid file format. Only JPG and PNG images are supported.',
+      error: formatError,
     }
   }
 
-  if (file.size > MAX_PHOTO_SIZE_BYTES) {
+  if (file.size > maxSizeBytes) {
     return {
       valid: false,
-      error: 'File size exceeds 5MB limit. Please select a smaller photo.',
+      error: sizeError,
     }
   }
 
   return { valid: true }
+}
+
+/**
+ * Validates a photo file for complaint attachment.
+ * - Must be within 5MB limit
+ * - Must be image/jpeg or image/png format
+ *
+ * @param {File} file
+ * @returns {{ valid: boolean, error?: string }}
+ */
+export function validateComplaintPhoto(file) {
+  return validateImageFile(file, {
+    maxSizeBytes: MAX_PHOTO_SIZE_BYTES,
+    allowedTypes: ALLOWED_PHOTO_TYPES,
+    allowedExtensions: ['jpg', 'jpeg', 'png'],
+    formatError: 'Invalid file format. Only JPG and PNG images are supported.',
+    sizeError: 'File size exceeds 5MB limit. Please select a smaller photo.',
+  })
+}
+
+/**
+ * Validates a user profile photo file.
+ * - Must be within 2MB limit
+ * - Must be PNG, JPEG, or WebP format
+ *
+ * @param {File} file
+ * @returns {{ valid: boolean, error?: string }}
+ */
+export function validateProfilePhoto(file) {
+  return validateImageFile(file, {
+    maxSizeBytes: MAX_PROFILE_PHOTO_SIZE_BYTES,
+    allowedTypes: ALLOWED_PROFILE_PHOTO_TYPES,
+    allowedExtensions: ['jpg', 'jpeg', 'png', 'webp'],
+    formatError:
+      'Invalid file format. Only PNG, JPEG, and WebP images are supported.',
+    sizeError: 'File size exceeds 2MB limit. Please select a smaller photo.',
+  })
 }
 
 /**
@@ -121,31 +163,70 @@ function readFileAsDataURL(file) {
   })
 }
 
-/**
- * Uploads a complaint photo to Firebase Cloud Storage.
- * Path: complaint-photos/{complaintId}/{filename}
- *
- * In local dev without storage backend, setting VITE_MOCK_STORAGE=true
- * allows testing the full attachment UI, previews, and zoom without blocking.
- *
- * @param {File} file
- * @param {string} complaintId
- * @param {object} [customStorage] - Optional storage instance for testing
- * @returns {Promise<{ downloadUrl: string, path: string, filename: string }>}
- */
-export async function uploadComplaintPhoto(file, complaintId, customStorage = storage) {
-  if (!complaintId) {
-    throw new Error('A valid complaint ID is required for photo upload.')
+function resolveImageContentType(file) {
+  if (file?.type) return file.type
+  const ext = (file?.name || '').split('.').pop()?.toLowerCase()
+  if (ext === 'png') return 'image/png'
+  if (ext === 'webp') return 'image/webp'
+  return 'image/jpeg'
+}
+async function createFileSha256(file) {
+  if (!globalThis.crypto?.subtle) {
+    throw new Error('Secure file integrity verification is unavailable in this browser.')
   }
 
-  const validation = validateComplaintPhoto(file)
-  if (!validation.valid) {
-    throw new Error(validation.error)
-  }
+  const fileBytes = Object.prototype.toString.call(file) === '[object ArrayBuffer]'
+    ? new Uint8Array(file)
+    : ArrayBuffer.isView(file)
+    ? new Uint8Array(file.buffer, file.byteOffset, file.byteLength)
+    : new Uint8Array(typeof file.arrayBuffer === 'function' ? await file.arrayBuffer() : await new Promise((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(reader.result)
+        reader.onerror = () => reject(reader.error)
+        reader.readAsArrayBuffer(file)
+      }))
+  const rawBuffer =
+    file instanceof Uint8Array
+      ? file
+      : typeof file?.arrayBuffer === 'function'
+        ? await file.arrayBuffer()
+        : typeof Response !== 'undefined'
+          ? await new Response(file).arrayBuffer()
+          : new Uint8Array(0)
+  const fileBytes = rawBuffer instanceof Uint8Array ? rawBuffer : new Uint8Array(rawBuffer)
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', fileBytes)
+  return Array.from(new Uint8Array(digest))
+    .map((byte) => byte.toString(16).padStart(2, '0'))
+    .join('')
+}
 
-  const cleanFilename = sanitizeFilename(file.name)
-  const storagePath = `complaint-photos/${complaintId}/${cleanFilename}`
+function uploadFileResumably(storageRef, file, onProgress, complaintId, contentHash) {
+  return new Promise((resolve, reject) => {
+    const task = uploadBytesResumable(storageRef, file, {
+      contentType: resolveImageContentType(file),
+      customMetadata: { complaintId, contentHash, uploadedAt: new Date().toISOString() },
+    })
 
+    task.on(
+      'state_changed',
+      (snapshot) => {
+        const progress = snapshot.totalBytes
+          ? Math.round((snapshot.bytesTransferred / snapshot.totalBytes) * 100)
+          : 0
+        onProgress?.(progress)
+      },
+      reject,
+      () => resolve(task.snapshot)
+    )
+  })
+}
+
+async function uploadImageWithDevFallback(
+  file,
+  storagePath,
+  cleanFilename,
+  customStorage = storage
+) {
   // Dev fixture mode: stub upload with data URL so frontend UI/state testing is unblocked.
   // In automated test runs (MODE === 'test'), do not bypass when custom test storage is passed.
   const isDevFixture =
@@ -164,7 +245,7 @@ export async function uploadComplaintPhoto(file, complaintId, customStorage = st
   try {
     const storageRef = ref(customStorage, storagePath)
     await uploadBytes(storageRef, file, {
-      contentType: file.type || 'image/jpeg',
+      contentType: resolveImageContentType(file),
     })
 
     const downloadUrl = await getDownloadURL(storageRef)
@@ -181,7 +262,7 @@ export async function uploadComplaintPhoto(file, complaintId, customStorage = st
       import.meta.env.VITE_USE_EMULATORS !== 'true'
     ) {
       console.warn(
-        'Firebase Storage upload failed; falling back to dev fixture data URL so filing is unblocked:',
+        'Firebase Storage upload failed; falling back to dev fixture data URL so UI flow is unblocked:',
         err
       )
       const downloadUrl = await readFileAsDataURL(file)
@@ -193,6 +274,129 @@ export async function uploadComplaintPhoto(file, complaintId, customStorage = st
     }
     throw err
   }
+}
+
+/**
+ * Uploads a complaint photo to Firebase Cloud Storage.
+ * Path: complaint-photos/{complaintId}/{filename}
+ *
+ * In local dev without storage backend, setting VITE_MOCK_STORAGE=true
+ * allows testing the full attachment UI, previews, and zoom without blocking.
+ *
+ * @param {File} file
+ * @param {string} complaintId
+ * @param {object} [customStorage] - Optional storage instance for testing
+ * @returns {Promise<{ downloadUrl: string, path: string, filename: string }>}
+ */
+export async function uploadComplaintPhoto(
+  file,
+  complaintId,
+  customStorage = storage,
+  progressOrAttempt
+) {
+  const onProgress = typeof progressOrAttempt === 'function' ? progressOrAttempt : undefined
+  const attemptId = typeof progressOrAttempt === 'string' ? progressOrAttempt : null
+  onProgressOrAttemptId,
+  attemptIdArg = ''
+) {
+  const onProgress = typeof progressOrAttempt === 'function' ? progressOrAttempt : undefined
+  const attemptId = typeof progressOrAttempt === 'string' ? progressOrAttempt : attemptIdArg
+  if (!complaintId) {
+    throw new Error('A valid complaint ID is required for photo upload.')
+  }
+
+  const validation = validateComplaintPhoto(file)
+  if (!validation.valid) {
+    throw new Error(validation.error)
+  }
+
+  const cleanFilename = `${attemptId ? `attempt-${attemptId}-` : ''}${sanitizeFilename(file.name)}`
+  const storagePath = `complaint-photos/${complaintId}/${cleanFilename}`
+
+  const isDevFixture =
+    import.meta.env.VITE_MOCK_STORAGE === 'true' &&
+    (import.meta.env.MODE !== 'test' || customStorage === storage || !customStorage)
+
+  if (isDevFixture) {
+    const downloadUrl = await readFileAsDataURL(file)
+    const sha256 = await createFileSha256(file)
+    onProgress?.(100)
+    return {
+      downloadUrl,
+      path: storagePath,
+      filename: cleanFilename,
+      sha256,
+    }
+  }
+
+  try {
+    const sha256 = await createFileSha256(file)
+    const storageRef = ref(customStorage, storagePath)
+
+    await uploadFileResumably(storageRef, file, onProgress, complaintId, sha256)
+
+    const uploadedBytes = await getBytes(storageRef)
+    const uploadedSha256 = await createFileSha256(uploadedBytes)
+    if (uploadedSha256 !== sha256) {
+      throw new Error('Uploaded evidence integrity verification failed.')
+    }
+
+    const downloadUrl = await getDownloadURL(storageRef)
+    onProgress?.(100)
+
+    return {
+      downloadUrl,
+      path: storagePath,
+      filename: cleanFilename,
+      sha256,
+    }
+  } catch (err) {
+    if (
+      import.meta.env.DEV &&
+      import.meta.env.MODE !== 'test' &&
+      import.meta.env.VITE_USE_EMULATORS !== 'true'
+    ) {
+      console.warn('Firebase Storage upload failed; using dev fixture fallback:', err)
+      const downloadUrl = await readFileAsDataURL(file)
+      const fallbackSha256 = await createFileSha256(file)
+      onProgress?.(100)
+
+      return {
+        downloadUrl,
+        path: storagePath,
+        filename: cleanFilename,
+        sha256: fallbackSha256,
+      }
+    }
+
+    throw err
+  }
+}
+
+/**
+ * Uploads a user's profile photo to Firebase Cloud Storage.
+ * Path: profile-photos/{userId}/{timestamp}-{filename}
+ *
+ * @param {File} file
+ * @param {string} userId
+ * @param {object} [customStorage] - Optional storage instance for testing
+ * @returns {Promise<{ downloadUrl: string, path: string, filename: string }>}
+ */
+export async function uploadProfilePhoto(file, userId, customStorage = storage) {
+  if (!userId) {
+    throw new Error('A valid user ID is required for profile photo upload.')
+  }
+
+  const validation = validateProfilePhoto(file)
+  if (!validation.valid) {
+    throw new Error(validation.error)
+  }
+
+  const cleanFilename = sanitizeFilename(file.name)
+  const uniqueFilename = `${Date.now()}-${cleanFilename}`
+  const storagePath = `profile-photos/${userId}/${uniqueFilename}`
+
+  return uploadImageWithDevFallback(file, storagePath, uniqueFilename, customStorage)
 }
 
 // ============================================================
@@ -263,7 +467,8 @@ export async function uploadComplaintAudio(
   audioBlob,
   complaintId,
   durationSeconds,
-  customStorage = storage
+  customStorage = storage,
+  attemptId = null
 ) {
   if (!complaintId) {
     throw new Error('A valid complaint ID is required for audio upload.')
@@ -288,9 +493,9 @@ export async function uploadComplaintAudio(
   }
 
   const extension = extensions[mimeType]
-  const filename = sanitizeFilename(
+  const filename = `${attemptId ? `attempt-${attemptId}-` : ''}${sanitizeFilename(
     `voice-note-${Date.now()}.${extension}`
-  )
+  )}`
 
   const storagePath = `complaint-audio/${complaintId}/${filename}`
   const storageRef = ref(customStorage, storagePath)
@@ -325,6 +530,7 @@ export async function deleteStorageFile(storagePath, customStorage = storage) {
     await deleteObject(storageRef)
     return true
   } catch (err) {
+    if (err?.code === 'storage/object-not-found') return true
     if (
       import.meta.env.DEV &&
       import.meta.env.MODE !== 'test' &&
@@ -351,6 +557,20 @@ export async function deleteComplaintEvidence(uploads = [], customStorage = stor
       return deleteStorageFile(path, customStorage)
     })
   )
+}
+
+// Used by a queued retry after the previous tab closed between upload and commit.
+// Storage rules permit authenticated reads of these existing complaint folders.
+export async function listComplaintAttemptEvidence(complaintId, attemptId, customStorage = storage) {
+  const paths = []
+  for (const root of ['complaint-photos', 'complaint-audio']) {
+    const folder = `${root}/${complaintId}`
+    const listing = await listAll(ref(customStorage, folder))
+    for (const item of listing.items) {
+      if (item.name.startsWith(`attempt-${attemptId}-`)) paths.push(`${folder}/${item.name}`)
+    }
+  }
+  return paths
 }
 
 /**
@@ -552,6 +772,39 @@ export async function uploadDisputeAudio(
     filename,
     durationSeconds,
     contentType: mimeType,
+    uploadedAt: new Date().toISOString(),
+  }
+}
+
+/**
+ * Compresses an image file client-side via <canvas> before uploading to Firebase Cloud Storage.
+ */
+export function compressImageForWorker(file, { maxWidth = 1280, quality = 0.78 } = {}) {
+  return compressImage(file, { maxWidth, quality, defaultFilename: 'proof.jpg' })
+}
+
+/**
+ * Compresses and uploads a worker before/after proof photo to Firebase Cloud Storage.
+ */
+export async function uploadWorkerProofImage(file, ticketId, stage = 'after', customStorage = storage) {
+  const validation = validateComplaintPhoto(file)
+  if (!validation.valid) {
+    throw new Error(validation.error)
+  }
+
+  const compressed = await compressImageForWorker(file)
+  const timestamp = Date.now()
+  const storagePath = `worker-proof/${ticketId}/${stage}-${timestamp}.jpg`
+  const storageRef = ref(customStorage, storagePath)
+  await uploadBytes(storageRef, compressed, { contentType: compressed.type || 'image/jpeg' })
+  const downloadUrl = await getDownloadURL(storageRef)
+
+  return {
+    downloadUrl,
+    path: storagePath,
+    stage,
+    size: compressed.size,
+    contentType: compressed.type || 'image/jpeg',
     uploadedAt: new Date().toISOString(),
   }
 }
