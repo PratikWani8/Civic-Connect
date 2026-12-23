@@ -15,45 +15,7 @@ import {
   resetLoginProtection,
 } from '@/utils/loginProtection'
 
-function getAuthErrorMessage(err, t, defaultMessage) {
-  const code = err?.code || ''
-
-  if (
-    code === 'auth/user-not-found' ||
-    code === 'auth/invalid-credential' ||
-    code === 'auth/wrong-password'
-  ) {
-    return t('authInvalidCredentials')
-  }
-  if (code === 'auth/email-already-in-use') {
-    return t('authEmailAlreadyExists')
-  }
-  if (code === 'auth/invalid-email') {
-    return t('authInvalidEmail')
-  }
-  if (
-    code === 'auth/weak-password' ||
-    code === 'auth/password-does-not-meet-requirements'
-  ) {
-    return t('authPasswordTooShort')
-  }
-  if (code === 'auth/too-many-requests') {
-    return t('authTooManyAttempts')
-  }
-  if (code === 'auth/network-request-failed') {
-    return t('authNetworkError')
-  }
-  if (
-    code === 'auth/invalid-api-key' ||
-    code.startsWith('auth/api-key-not-valid') ||
-    code === 'auth/configuration-not-found' ||
-    code === 'auth/operation-not-allowed'
-  ) {
-    return 'Firebase authentication is not properly configured for this environment.'
-  }
-
-  return defaultMessage
-}
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 export function AuthPage() {
   const { login, register, resetPassword } = useAuth()
@@ -63,6 +25,7 @@ export function AuthPage() {
   const [role, setRole] = useState('citizen')
   const [mode, setMode] = useState('signin')
   const [email, setEmail] = useState('')
+  const [emailError, setEmailError] = useState('')
   const [password, setPassword] = useState('')
   const [name, setName] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
@@ -73,6 +36,7 @@ export function AuthPage() {
   const [retrySeconds, setRetrySeconds] = useState(0)
 
   useEffect(() => {
+    setEmailError('')
     if (mode !== 'signin') {
       const reset = resetLoginProtection()
       setFailedAttempts(reset.failedAttempts)
@@ -93,16 +57,22 @@ export function AuthPage() {
     if (submitting) return
     if (mode === 'signin' && retrySeconds > 0) return
 
-    if (mode === 'reset') {
-      if (!email.trim()) {
-        toast.error(t('authEnterEmail'))
-        return
-      }
+    const trimmedEmail = email.trim()
 
+    if (!trimmedEmail || !EMAIL_REGEX.test(trimmedEmail)) {
+      const msg = !trimmedEmail ? t('authEnterEmail') : t('authInvalidEmail')
+      setEmailError(msg)
+      toast.error(msg)
+      return
+    }
+
+    setEmailError('')
+
+    if (mode === 'reset') {
       setSubmitting(true)
 
       try {
-        await resetPassword(email.trim())
+        await resetPassword(trimmedEmail)
         toast.success(t('authResetEmailSent'))
         setMode('signin')
         setPassword('')
@@ -170,8 +140,8 @@ export function AuthPage() {
               : '/dashboard'
         navigate(targetRoute)
       } else {
-        await register({ name: trimmedName, email: trimmedEmail, password, role })
-        navigate('/dashboard')
+        await register({ name, email: trimmedEmail, password, role })
+        navigate(role === 'admin' ? '/admin/dashboard' : '/dashboard')
       }
     } catch (err) {
       if (err?.code === 'auth/session-changed') return
@@ -359,9 +329,26 @@ export function AuthPage() {
                   type="email"
                   placeholder="you@example.com"
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  onChange={(e) => {
+                    const next = e.target.value
+                    setEmail(next)
+                    if (emailError && EMAIL_REGEX.test(next.trim())) {
+                      setEmailError('')
+                    }
+                  }}
+                  aria-invalid={emailError ? 'true' : undefined}
+                  aria-describedby={emailError ? 'email-error' : undefined}
                   required
                 />
+                {emailError && (
+                  <p
+                    id="email-error"
+                    role="alert"
+                    className="text-xs text-red-600 dark:text-red-400"
+                  >
+                    {emailError}
+                  </p>
+                )}
               </div>
 
               {mode !== 'reset' && (
