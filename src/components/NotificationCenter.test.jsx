@@ -245,3 +245,121 @@ describe('NotificationCenter Keyboard Accessibility (Issue #284)', () => {
     expect(toast.error).toHaveBeenCalled()
   })
 })
+
+describe('NotificationCenter Memoized Selectors (Issue #536)', () => {
+  it('computes initial unread count and updates when new or read notifications arrive', () => {
+    renderComponent()
+
+    const rootEl = container.querySelector('[data-unread-count]')
+    expect(rootEl.getAttribute('data-unread-count')).toBe('1')
+
+    // New unread notification arrives
+    const updatedList = [
+      ...mockNotifications,
+      {
+        id: 'n-3',
+        type: 'department_assigned',
+        title: 'Assigned to Public Works',
+        message: 'Your issue was assigned.',
+        read: false,
+        createdAt: { toDate: () => new Date('2026-11-14T09:00:00Z') },
+      },
+    ]
+
+    act(() => {
+      mockSnapshotCallback({
+        docs: updatedList.map((n) => ({
+          id: n.id,
+          data: () => n,
+        })),
+      })
+    })
+    expect(rootEl.getAttribute('data-unread-count')).toBe('2')
+
+    // Mark one notification as read
+    const oneReadList = updatedList.map((n) =>
+      n.id === 'n-1' ? { ...n, read: true } : n
+    )
+    act(() => {
+      mockSnapshotCallback({
+        docs: oneReadList.map((n) => ({
+          id: n.id,
+          data: () => n,
+        })),
+      })
+    })
+    expect(rootEl.getAttribute('data-unread-count')).toBe('1')
+
+    // Mark remaining notification as read
+    const allReadList = oneReadList.map((n) => ({ ...n, read: true }))
+    act(() => {
+      mockSnapshotCallback({
+        docs: allReadList.map((n) => ({
+          id: n.id,
+          data: () => n,
+        })),
+      })
+    })
+    expect(rootEl.getAttribute('data-unread-count')).toBe('0')
+  })
+
+  it('returns 0 unread count when notification collection is empty', () => {
+    act(() => {
+      root.render(
+        <LanguageProvider>
+          <NotificationCenter />
+        </LanguageProvider>
+      )
+    })
+
+    act(() => {
+      mockSnapshotCallback({ docs: [] })
+    })
+
+    const rootEl = container.querySelector('[data-unread-count]')
+    expect(rootEl.getAttribute('data-unread-count')).toBe('0')
+  })
+
+  it('preserves descending createdAt sort order', () => {
+    act(() => {
+      root.render(
+        <LanguageProvider>
+          <NotificationCenter />
+        </LanguageProvider>
+      )
+    })
+
+    const unsorted = [
+      {
+        id: 'old',
+        type: 'announcement',
+        title: 'Older Notification',
+        message: 'First',
+        read: false,
+        createdAt: { toDate: () => new Date('2026-11-10T10:00:00Z') },
+      },
+      {
+        id: 'new',
+        type: 'announcement',
+        title: 'Newer Notification',
+        message: 'Second',
+        read: false,
+        createdAt: { toDate: () => new Date('2026-11-15T10:00:00Z') },
+      },
+    ]
+
+    act(() => {
+      mockSnapshotCallback({
+        docs: unsorted.map((n) => ({
+          id: n.id,
+          data: () => n,
+        })),
+      })
+    })
+
+    const text = container.textContent
+    expect(text.indexOf('Newer Notification')).toBeLessThan(
+      text.indexOf('Older Notification')
+    )
+  })
+})
