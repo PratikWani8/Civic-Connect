@@ -1,8 +1,14 @@
+ feat/437-smart-department-auto-routing
+﻿import { useState, useEffect, useCallback, useRef } from 'react'
+import { useNavigate, Link } from 'react-router-dom'
+
+
 import { enqueueOfflineSubmission } from '@/utils/offlineSyncQueue'
 import { prepareComplaint, submitOnlineComplaint } from '@/firebase/complaintSubmission'
 import { saveComplaintDraft, getSavedComplaintDrafts, removeOfflineDraftWithIdb } from '@/utils/idbOfflineDrafts'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useNavigate, useSearchParams, Link } from 'react-router-dom'
+
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   MapPin, Send, AlertTriangle, ExternalLink, ThumbsUp, Check,
@@ -44,6 +50,7 @@ import {
 } from '@/utils/geo'
 import { ComplaintLocationMap } from '@/components/common/ComplaintLocationMap'
 import toast from 'react-hot-toast'
+import { recommendDepartment } from '@/utils/departmentRouting'
 
 const categories = [
   'Potholes & Road Damage',
@@ -733,42 +740,232 @@ export function ReportPage() {
         })
         return
       }
-      const complaint = {
-        ...fields,
-        wardId: resolvedJurisdiction?.wardId || null,
-        ward: resolvedJurisdiction?.wardId || null,
-        wardName: resolvedJurisdiction?.wardName || null,
-        zoneName: resolvedJurisdiction?.zoneName || null,
-        jurisdictionMeta: resolvedJurisdiction || null,
-        sourceLanguage,
-        latitude: hasLatitude ? lat : null,
-        longitude: hasLongitude ? lng : null,
-        userId: user.uid,
-        photoFile: photoFile || null,
-        audioBlob: voiceNote?.blob || null,
-        audioDuration: voiceNote?.durationSeconds ?? null,
-        audioMimeType: voiceNote?.contentType || null,
-        transcript: voiceNote?.transcript || null,
-        speechLanguage: voiceNote?.speechLanguage || null,
-        severity: triageSeverity || 'Medium',
-        priority: triageSeverity || 'Medium',
-        aiTriage: aiTriageResult ? {
-          category: aiTriageResult.category,
-          department: aiTriageResult.department,
-          confidence: aiTriageResult.confidence,
-          severity: aiTriageResult.severity,
-          source: aiTriageResult.source,
-          suggestedTitle: aiTriageResult.suggestedTitle,
-          suggestedDescription: aiTriageResult.suggestedDescription,
-        } : null,
+
+      // Attest the client before calling protected Cloud Functions.
+      await ensureAppCheckToken()
+
+      // Translation is optional; always preserve the original complaint.
+      let translationResult = {
+        status: 'unavailable',
+        translatedTitle: null,
+        translatedDescription: null,
+        detectedLanguage: sourceLanguage === 'auto' ? null : sourceLanguage,
+        translatedLanguage: 'en',
+        provider: null,
       }
-      if (!navigator.onLine) {
-        const { localReceiptId } = await enqueueOfflineSubmission(complaint)
-        toast.success(`Saved offline! Receipt ID: ${localReceiptId}. Will auto-sync when online.`, { duration: 6000 })
-        navigate('/my-reports', { state: { offlineReceiptId: localReceiptId } })
-      } else {
-        const result = await submitOnlineComplaint(complaint, setPhotoUploadProgress)
-        navigate('/complaint-confirmation', { state: { ...result, title } })
+
+      try {
+        translationResult = await translateComplaint({
+          title: cleanTitle,
+          description: cleanDescription,
+          sourceLanguage,
+          targetLanguage: 'en',
+        })
+      } catch (translationError) {
+        console.warn('Translation skipped; saving original complaint.', translationError)
+      }
+
+      const rateLimitRef = doc(db, 'reportRateLimits', user.uid)
+      const existingRateLimit = await getDocFromServer(rateLimitRef)
+      assertReportCooldownElapsed(
+        existingRateLimit.exists() ? existingRateLimit.data()?.lastSubmittedAt : null
+      )
+
+      const issueRef = doc(collection(db, 'issues'))
+ feat/437-smart-department-auto-routing
+      batch.set(issueRef, {
+        complaintId,
+        title,
+        description,
+        category,
+        address,
+        latitude: latitude ? parseFloat(latitude) : null,
+        longitude: longitude ? parseFloat(longitude) : null,
+        status: 'Pending',
+        department: recommendDepartment(category, description),
+        reportedBy: user.uid,
+        imageUrl: imageUrl || null,
+        photos: photos || [],
+        endorsedBy: [],
+        endorsementCount: 0,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+      addComplaintEventToBatch(batch, issueRef.id, {
+        actorUid: user.uid,
+        action: 'Complaint submitted',
+        previousStatus: null,
+        newStatus: 'Pending',
+        remarks: description || 'Complaint submitted',
+      })
+      addNotificationToBatch(batch, {
+        recipientRole: 'admin',
+        senderUid: user.uid,
+        issueId: complaintId,
+        type: 'new_complaint',
+        title: 'New Complaint Submitted',
+        message: 'A citizen has submitted a new complaint.',
+      })
+      await batch.commit()
+
+      const attachmentId = issueRef.id
+      const uploadedArtifacts = []
+      let photoUpload = null
+      let audioUpload = null
+
+      try {
+        const uploadPromises = []
+
+        if (photoFile) {
+          uploadPromises.push(
+            uploadComplaintPhoto(photoFile, attachmentId, undefined, setPhotoUploadProgress).then((res) => {
+              if (res) {
+                photoUpload = res
+                if (res.path) uploadedArtifacts.push(res.path)
+              }
+              return res
+            })
+          )
+        }
+
+        if (voiceNote?.blob) {
+          uploadPromises.push(
+            uploadComplaintAudio(
+              voiceNote.blob,
+              attachmentId,
+              voiceNote.durationSeconds
+            ).then((res) => {
+              if (res) {
+                audioUpload = res
+                if (res.path) uploadedArtifacts.push(res.path)
+              }
+              return res
+            })
+          )
+        }
+
+        await Promise.all(uploadPromises)
+      } catch (uploadError) {
+        if (uploadedArtifacts.length > 0) {
+          await deleteComplaintEvidence(uploadedArtifacts)
+        }
+        throw uploadError
+      }
+
+      const imageUrl = photoUpload?.downloadUrl || null
+      const photos = photoUpload ? [photoUpload] : []
+      const audioNote = audioUpload
+        ? {
+            url: audioUpload.downloadUrl,
+            path: audioUpload.path,
+            filename: audioUpload.filename,
+            durationSeconds: audioUpload.durationSeconds,
+            contentType: audioUpload.contentType,
+            ...(voiceNote?.transcript ? { transcript: voiceNote.transcript } : {}),
+            ...(voiceNote?.speechLanguage ? { speechLanguage: voiceNote.speechLanguage } : {}),
+          }
+        : null
+
+      let complaintId = null
+      try {
+        await runTransaction(db, async (transaction) => {
+          // Re-check inside the transaction; rules serialize competing submissions.
+          const currentRateLimit = await transaction.get(rateLimitRef)
+          assertReportCooldownElapsed(
+            currentRateLimit.exists() ? currentRateLimit.data()?.lastSubmittedAt : null
+          )
+          complaintId = await allocateComplaintId(transaction)
+          writeReportRateLimit(transaction, rateLimitRef)
+
+          const parsedCoords = parseCoordinates({
+            latitude: latitude ? parseFloat(latitude) : null,
+            longitude: longitude ? parseFloat(longitude) : null,
+          })
+          const geohash = parsedCoords ? encodeGeohash(parsedCoords.lat, parsedCoords.lng, 7) : null
+          const geohashPrefixes = geohash ? getGeohashPrefixes(geohash, 4) : []
+
+          const issuePayload = {
+            complaintId,
+            title: cleanTitle,
+            description: cleanDescription,
+            originalTitle: cleanTitle,
+            originalDescription: cleanDescription,
+            sourceLanguage,
+            detectedLanguage: translationResult.detectedLanguage || (sourceLanguage === 'auto' ? null : sourceLanguage),
+            translatedTitle: translationResult.status === 'translated' ? translationResult.translatedTitle : null,
+            translatedDescription: translationResult.status === 'translated' ? translationResult.translatedDescription : null,
+            translatedLanguage: translationResult.translatedLanguage || 'en',
+            translationStatus: translationResult.status || 'unavailable',
+            translationProvider: translationResult.provider || null,
+            category: cleanCategory,
+            address: cleanAddress,
+            latitude: parsedCoords ? parsedCoords.lat : null,
+            longitude: parsedCoords ? parsedCoords.lng : null,
+            ...(geohash ? { geohash, geohashPrefixes } : {}),
+            status: 'Pending',
+            // AI department recommendations are advisory only. Department is
+            // assigned later by the administrative workflow.
+            department: '',
+            severity: triageSeverity || 'Medium',
+            priority: triageSeverity || 'Medium',
+            aiTriage: aiTriageResult ? {
+              category: aiTriageResult.category,
+              department: aiTriageResult.department,
+              confidence: aiTriageResult.confidence,
+              severity: aiTriageResult.severity,
+              source: aiTriageResult.source,
+              suggestedTitle: aiTriageResult.suggestedTitle,
+              suggestedDescription: aiTriageResult.suggestedDescription,
+            } : null,
+            reportedBy: user.uid,
+            imageUrl,
+            photos,
+            audioNote,
+            endorsedBy: [],
+            endorsementCount: 0,
+            upvotesCount: 0,
+            upvoterUids: [],
+            mergedTicketIds: [],
+            slaDeadline: computeSlaDeadlineTimestamp(cleanCategory, '', new Date()),
+            slaTargetHours: getSlaHoursForCategory(cleanCategory),
+            isEscalated: false,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          }
+
+          if (resolvedJurisdiction?.wardId) {
+            issuePayload.wardId = resolvedJurisdiction.wardId
+            issuePayload.ward = resolvedJurisdiction.wardId
+            issuePayload.wardName = resolvedJurisdiction.wardName
+            issuePayload.zoneName = resolvedJurisdiction.zoneName
+          }
+
+          transaction.set(issueRef, issuePayload)
+          stageGlobalStatsCreate(transaction, issuePayload, db)
+
+          addComplaintEventToBatch(transaction, issueRef.id, {
+            actorUid: user.uid,
+            action: 'Complaint submitted',
+            previousStatus: null,
+            newStatus: 'Pending',
+            remarks: description || 'Complaint submitted',
+          })
+
+
+          addNotificationToBatch(transaction, {
+            recipientRole: 'admin',
+            senderUid: user.uid,
+            issueId: complaintId,
+            type: 'new_complaint',
+            title: 'New Complaint Submitted',
+            message: 'A citizen has submitted a new complaint.',
+          })
+        })
+      } catch (commitError) {
+        if (uploadedArtifacts.length > 0) {
+          await deleteComplaintEvidence(uploadedArtifacts)
+        }
+        throw commitError
       }
       recordSubmissionTimestamp(user.uid, Date.now())
 
@@ -1491,8 +1688,13 @@ export function ReportPage() {
                           }}
                         >
                           {hasAcknowledgedDuplicate
+ feat/437-smart-department-auto-routing
+                            ? 'âœ“ Confirmed (Proceed below)'
+                            : 'Proceed with New Complaint anyway'}
+
                             ? t('confirmedProceed')
                             : t('proceedWithNewComplaint')}
+
                         </Button>
                       </div>
                     </motion.aside>
@@ -1578,3 +1780,4 @@ export function ReportPage() {
     </div>
   )
 }
+
