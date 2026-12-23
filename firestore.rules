@@ -1173,5 +1173,37 @@ service cloud.firestore {
         allow update, delete: if isAdmin();
       }
     }
+
+    match /municipalAssets/{assetId} {
+      allow read: if isAdmin() || isOfficer();
+      allow create, update: if isAdmin();
+      allow delete: if false;
+    }
+
+    match /complaintDependencies/{dependencyId} {
+      allow read: if isAdmin() || isOfficer();
+      allow create, delete: if isAdmin();
+      allow update: if false;
+    }
+
+    match /shiftHandovers/{handoverId} {
+      allow read: if isAdmin() || isOfficer();
+      allow create: if isAdmin() || isOfficer();
+      allow update: if isAdmin() || (
+        isOfficer() &&
+        resource.data.status == 'pending' &&
+        (
+          resource.data.receivingOfficerId == request.auth.uid ||
+          resource.data.outgoingOfficerId == request.auth.uid
+        )
+      );
+      allow delete: if false;
+    }
+
+    match /maintenanceSchedules/{scheduleId} {
+      allow read: if isAdmin() || isOfficer();
+      allow create, update: if isAdmin();
+      allow delete: if false;
+    }
   }
 }
