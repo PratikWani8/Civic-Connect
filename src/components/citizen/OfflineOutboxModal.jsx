@@ -69,11 +69,7 @@ export function OfflineOutboxModal({
   const loadItems = useCallback(async () => {
     setLoading(true)
     try {
-      if (!userId) {
-        setItems([])
-        setDrafts([])
-        return
-      }
+      const list = userId ? await getQueuedSubmissions(userId) : []
       const [list, savedDrafts] = await Promise.all([
         getQueuedSubmissions(userId),
         getSavedComplaintDrafts(userId),
