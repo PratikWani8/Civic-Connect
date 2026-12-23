@@ -1,4 +1,4 @@
-import { cleanup, render, waitFor } from '@testing-library/react'
+import { act, cleanup, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { mockUser, mockAuth } = vi.hoisted(() => {
@@ -11,7 +11,7 @@ const { mockUser, mockAuth } = vi.hoisted(() => {
 
 const mockGetPendingComplaints = vi.fn()
 const mockMarkComplaintSyncing = vi.fn()
-const mockMarkComplaintPending = vi.fn()
+const mockMarkComplaintFailed = vi.fn()
 const mockRemoveOfflineComplaint = vi.fn()
 const mockSyncOfflineComplaint = vi.fn()
 
@@ -27,18 +27,32 @@ vi.mock('@/utils/syncLock', () => ({
   withOfflineSyncLock: (fn) => fn(),
 }))
 
-vi.mock('@/utils/offlineQueue', () => ({
-  getPendingComplaints: (...args) => mockGetPendingComplaints(...args),
-  markComplaintSyncing: (...args) => mockMarkComplaintSyncing(...args),
-  markComplaintPending: (...args) => mockMarkComplaintPending(...args),
-  removeOfflineComplaint: (...args) => mockRemoveOfflineComplaint(...args),
+vi.mock('@/utils/offlineMigration', () => ({ migrateOfflineSubmissions: async () => [] }))
+vi.mock('@/utils/offlineSyncQueue', () => ({
+  SYNC_STATES: { SYNCING: 'syncing', FAILED: 'failed' },
+  getPendingSubmissionsForSync: (...args) => mockGetPendingComplaints(...args),
+  getQueuedSubmissions: async () => [],
+  updateSubmissionState: async (id, state) => {
+    if (state === 'syncing') mockMarkComplaintSyncing(id)
+    if (state === 'failed') mockMarkComplaintFailed(id)
+    return true
+  },
+  removeSyncedSubmission: (...args) => mockRemoveOfflineComplaint(...args),
+  subscribeOfflineQueueChanges: () => () => {},
+  registerBackgroundSync: vi.fn(),
+  calculateBackoffMs: () => 2000,
 }))
 
 vi.mock('@/firebase/offlineComplaintSync', () => ({
   syncOfflineComplaint: (...args) => mockSyncOfflineComplaint(...args),
 }))
 
-import OfflineSyncManager from './OfflineSyncManager'
+import { useOfflineSync } from '@/hooks/useOfflineSync'
+
+function SyncHarness() {
+  useOfflineSync()
+  return null
+}
 
 function setNavigatorOnline(value) {
   Object.defineProperty(window.navigator, 'onLine', {
@@ -47,13 +61,13 @@ function setNavigatorOnline(value) {
   })
 }
 
-describe('OfflineSyncManager', () => {
+describe('SyncHarness', () => {
   beforeEach(() => {
     mockAuth.currentUser = mockUser
     setNavigatorOnline(true)
     mockGetPendingComplaints.mockReset().mockResolvedValue([])
     mockMarkComplaintSyncing.mockReset().mockResolvedValue(undefined)
-    mockMarkComplaintPending.mockReset().mockResolvedValue(undefined)
+    mockMarkComplaintFailed.mockReset().mockResolvedValue(undefined)
     mockRemoveOfflineComplaint.mockReset().mockResolvedValue(undefined)
     mockSyncOfflineComplaint.mockReset().mockResolvedValue(undefined)
   })
@@ -67,7 +81,7 @@ describe('OfflineSyncManager', () => {
     const addSpy = vi.spyOn(window, 'addEventListener')
     const removeSpy = vi.spyOn(window, 'removeEventListener')
 
-    const { container, unmount } = render(<OfflineSyncManager />)
+    const { container, unmount } = render(<SyncHarness />)
 
     expect(container.firstChild).toBeNull()
     expect(addSpy).toHaveBeenCalledWith('online', expect.any(Function))
@@ -80,20 +94,21 @@ describe('OfflineSyncManager', () => {
     setNavigatorOnline(false)
     mockGetPendingComplaints.mockResolvedValue([{ localId: 'c-1', title: 'Pothole' }])
 
-    render(<OfflineSyncManager />)
+    render(<SyncHarness />)
 
     expect(mockGetPendingComplaints).not.toHaveBeenCalled()
     expect(mockSyncOfflineComplaint).not.toHaveBeenCalled()
 
+    await act(async () => {})
     setNavigatorOnline(true)
-    window.dispatchEvent(new Event('online'))
+    await act(async () => { window.dispatchEvent(new Event('online')) })
 
     await waitFor(() => {
       expect(mockGetPendingComplaints).toHaveBeenCalledWith('user-123')
       expect(mockMarkComplaintSyncing).toHaveBeenCalledWith('c-1')
       expect(mockSyncOfflineComplaint).toHaveBeenCalledWith(
         { localId: 'c-1', title: 'Pothole' },
-        mockUser
+        mockUser, expect.objectContaining({ recordAttempt: expect.any(Function) })
       )
       expect(mockRemoveOfflineComplaint).toHaveBeenCalledWith('c-1')
     })
@@ -102,7 +117,7 @@ describe('OfflineSyncManager', () => {
   it('does not call syncOfflineComplaint when the offline queue is empty', async () => {
     mockGetPendingComplaints.mockResolvedValue([])
 
-    render(<OfflineSyncManager />)
+    render(<SyncHarness />)
 
     await waitFor(() => {
       expect(mockGetPendingComplaints).toHaveBeenCalledWith('user-123')
@@ -112,18 +127,18 @@ describe('OfflineSyncManager', () => {
     expect(mockRemoveOfflineComplaint).not.toHaveBeenCalled()
   })
 
-  it('marks complaint as pending and logs error when synchronization fails', async () => {
+  it('marks complaint as failed and logs error when synchronization fails', async () => {
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     mockGetPendingComplaints.mockResolvedValue([{ localId: 'c-err', title: 'Leak' }])
     mockSyncOfflineComplaint.mockRejectedValue(new Error('Network timeout'))
 
-    render(<OfflineSyncManager />)
+    render(<SyncHarness />)
 
     await waitFor(() => {
       expect(mockMarkComplaintSyncing).toHaveBeenCalledWith('c-err')
-      expect(mockMarkComplaintPending).toHaveBeenCalledWith('c-err')
+      expect(mockMarkComplaintFailed).toHaveBeenCalledWith('c-err')
       expect(consoleErrorSpy).toHaveBeenCalledWith(
-        'Failed to synchronize complaint:',
+        'Failed to synchronize offline submission:',
         'c-err',
         expect.any(Error)
       )

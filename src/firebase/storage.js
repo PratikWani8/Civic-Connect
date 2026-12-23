@@ -199,10 +199,11 @@ async function createFileSha256(file) {
     .join('')
 }
 
-function uploadFileResumably(storageRef, file, onProgress) {
+function uploadFileResumably(storageRef, file, onProgress, complaintId, contentHash) {
   return new Promise((resolve, reject) => {
     const task = uploadBytesResumable(storageRef, file, {
       contentType: resolveImageContentType(file),
+      customMetadata: { complaintId, contentHash, uploadedAt: new Date().toISOString() },
     })
 
     task.on(
@@ -297,13 +298,13 @@ export async function uploadComplaintPhoto(
   onProgressOrAttemptId,
   attemptIdArg = ''
 ) {
-  const onProgress = typeof onProgressOrAttemptId === 'function' ? onProgressOrAttemptId : undefined
-  const attemptId = typeof onProgressOrAttemptId === 'string' ? onProgressOrAttemptId : attemptIdArg
+  const onProgress = typeof progressOrAttempt === 'function' ? progressOrAttempt : undefined
+  const attemptId = typeof progressOrAttempt === 'string' ? progressOrAttempt : attemptIdArg
   if (!complaintId) {
     throw new Error('A valid complaint ID is required for photo upload.')
   }
 
-  const validation = await validateComplaintPhotoIntegrity(file)
+  const validation = validateComplaintPhoto(file)
   if (!validation.valid) {
     throw new Error(validation.error)
   }
@@ -331,7 +332,7 @@ export async function uploadComplaintPhoto(
     const sha256 = await createFileSha256(file)
     const storageRef = ref(customStorage, storagePath)
 
-    await uploadFileResumably(storageRef, file, onProgress)
+    await uploadFileResumably(storageRef, file, onProgress, complaintId, sha256)
 
     const uploadedBytes = await getBytes(storageRef)
     const uploadedSha256 = await createFileSha256(uploadedBytes)

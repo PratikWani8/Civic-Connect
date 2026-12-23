@@ -14,6 +14,15 @@ import OfflineBanner from '@/components/common/OfflineBanner'
 import SyncStatusPill from '@/components/common/SyncStatusPill'
 import AccessibilityBar from '@/components/common/AccessibilityBar'
 
+function OfflineIndicators() {
+  const sync = useSyncStatus()
+  return (
+    <>
+      <OfflineBanner key={sync.userId} userId={sync.userId} queuedCount={sync.pendingCount} onSyncNow={sync.syncComplaints} />
+      <SyncStatusPill {...sync} />
+    </>
+  )
+}
 
 function OfflineSyncController() {
   const sync = useOfflineSync()
@@ -40,18 +49,19 @@ function App() {
                   <AppRoutes />
                 </div>
 
-                <Toaster
-                  position="top-right"
-                  toastOptions={{
-                    duration: 3000,
-                    style: {
-                      borderRadius: '12px',
-                      padding: '12px 16px',
-                      fontSize: '14px',
-                    },
-                  }}
-                />
-              </SpotlightProvider>
+                  <Toaster
+                    position="top-right"
+                    toastOptions={{
+                      duration: 3000,
+                      style: {
+                        borderRadius: '12px',
+                        padding: '12px 16px',
+                        fontSize: '14px',
+                      },
+                    }}
+                  />
+                </SpotlightProvider>
+              </OfflineSyncProvider>
             </AuthProvider>
           </LanguageProvider>
         </ThemeProvider>
@@ -59,6 +69,5 @@ function App() {
     </MotionConfig>
   )
 }
-
 
 export default App

@@ -1,3 +1,4 @@
+import { analyticsCoverage, coverageText, snapshotWindow, summarizeComplaints } from '@/utils/municipalAnalytics'
 
 import { useState, useEffect, useMemo, useRef, lazy, Suspense } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -83,24 +84,6 @@ const statusTranslationKeys = {
   'Merged - Duplicate': 'statusMerged',
 }
 
-const tierBadgeVariant = {
-  L3: 'destructive',
-  L2: 'destructive',
-  L1: 'warning',
-  L0: 'secondary',
-}
-
-function formatDuration(ms) {
-  const totalMinutes = Math.max(1, Math.floor(ms / (60 * 1000)))
-  const hours = Math.floor(totalMinutes / 60)
-  const minutes = totalMinutes % 60
-  if (hours >= 24) {
-    const days = Math.floor(hours / 24)
-    return `${days}d ${hours % 24}h`
-  }
-  return hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`
-}
-
 export function AdminDashboardPage() {
   const { t, language } = useLanguage()
   const { user } = useAuth()
@@ -110,6 +93,8 @@ export function AdminDashboardPage() {
 
   const [verificationQueue, setVerificationQueue] = useState([])
   const [loading, setLoading] = useState(true)
+  const [source, setSource] = useState({})
+  const [windowError, setWindowError] = useState(null)
   const [aggregates, setAggregates] = useState(null)
   const [aggregatesFailed, setAggregatesFailed] = useState(false)
   const [slaFilter, setSlaFilter] = useState('all')
@@ -132,21 +117,21 @@ export function AdminDashboardPage() {
     const q = query(
       collection(db, 'issues'),
       orderBy('createdAt', 'desc'),
-      limit(DASHBOARD_WINDOW_SIZE)
+      limit(DASHBOARD_WINDOW_SIZE + 1)
     )
 
     const unsub = onSnapshot(
       q,
       (snapshot) => {
-        const list = snapshot.docs.map((doc) => ({
-          id: doc.id,
-          ...doc.data(),
-        }))
-        setComplaints(list)
+        const { records, source } = snapshotWindow(snapshot, DASHBOARD_WINDOW_SIZE)
+        setSource(source)
+        setWindowError(null)
+        setComplaints(records)
         setLoading(false)
         aggregatesJob.refresh()
       },
       (err) => {
+        setWindowError(err)
         console.error('AdminDashboard Firestore error:', err)
         setLoading(false)
       }
@@ -179,46 +164,13 @@ export function AdminDashboardPage() {
   }, [])
 
   const stats = useMemo(() => {
-    const total = complaints.length
-    let pending = 0
-    let inProgress = 0
-    let resolved = 0
-    let breached = 0
-    let totalRating = 0
-    let ratedCount = 0
-
-    const uniqueUsers = new Set()
-
-    for (const c of complaints) {
-      if (c.status === 'Pending' || c.status === 'Reopened') {
-        pending++
-      } else if (c.status === 'In Progress') {
-        inProgress++
-      } else if (c.status === 'Resolved') {
-        resolved++
-      }
-
-      if (isSlaBreached(c)) breached++
-      if (c.reportedBy) uniqueUsers.add(c.reportedBy)
-
-      if (c.feedback?.rating && typeof c.feedback.rating === 'number') {
-        totalRating += c.feedback.rating
-        ratedCount++
-      }
-    }
-
-    const avgRating =
-      ratedCount > 0 ? (totalRating / ratedCount).toFixed(1) : null
-
+    const metrics = summarizeComplaints(complaints, source.updatedAt)
     const windowed = {
-      total,
-      pending,
-      inProgress,
-      resolved,
-      breached,
-      activeCitizens: uniqueUsers.size,
-      avgRating,
-      ratedCount,
+      ...metrics,
+      pending: complaints.filter(c => ['Pending', 'Reopened'].includes(c.status)).length,
+      inProgress: complaints.filter(c => c.status === 'In Progress').length,
+      activeCitizens: new Set(complaints.map(c => c.reportedBy).filter(Boolean)).size,
+      avgRating: metrics.avgRating?.toFixed(1) ?? null,
     }
 
     if (!aggregates) return windowed
@@ -235,16 +187,16 @@ export function AdminDashboardPage() {
           ? aggregates.avgRating.toFixed(1)
           : null,
     }
-  }, [complaints, aggregates])
+  }, [complaints, aggregates, source])
 
   const statsLoading = loading || (!aggregates && !aggregatesFailed)
 
   const filteredReports = useMemo(() => {
     if (slaFilter === 'breached') {
-      return complaints.filter((c) => isSlaBreached(c))
+      return complaints.filter((c) => isSlaBreached(c, source.updatedAt))
     }
     return complaints
-  }, [complaints, slaFilter])
+  }, [complaints, slaFilter, source.updatedAt])
 
   const recentReports = filteredReports.slice(0, 5)
   const displayedComplaints = recentReports
@@ -332,7 +284,7 @@ export function AdminDashboardPage() {
       label: t('activeCitizens'),
       desc: t('uniqueComplainants').replace(
         '{count}',
-        String(DASHBOARD_WINDOW_SIZE)
+        String(complaints.length)
       ),
       value: stats.activeCitizens,
       bg: 'bg-gray-50 dark:bg-gray-800/50',
@@ -356,7 +308,7 @@ export function AdminDashboardPage() {
       label: t('breachedSla'),
       desc: t('breachedSlaDescription').replace(
         '{count}',
-        String(DASHBOARD_WINDOW_SIZE)
+        String(complaints.length)
       ),
       value: stats.breached,
       bg:
@@ -407,6 +359,16 @@ export function AdminDashboardPage() {
         description={t('adminDashboardDescription')}
       />
 
+      {!loading && (
+        <div className="mb-4 space-y-1 break-words text-xs text-gray-600 dark:text-gray-300">
+          {aggregates && <p>Totals, status, workload and feedback ratings · {coverageText(analyticsCoverage(
+            { updatedAt: aggregates.updatedAt, partial: false }, aggregates.total
+          ))}{aggregatesFailed && ' · Refresh failed, showing previous totals'}</p>}
+          {windowError ? <p role="alert">Recent complaint data unavailable.</p> : (
+            <p>{aggregates ? 'SLA, citizens, map and ward analytics' : 'Recent reports and dashboard estimates'} · Latest by creation date · {coverageText(analyticsCoverage(source, complaints.length))}</p>
+          )}
+        </div>
+      )}
       <SlaEscalationBanner
         complaints={complaints}
         onShowUrgentTickets={() => {
@@ -415,7 +377,7 @@ export function AdminDashboardPage() {
         }}
       />
 
-      <div className="flex border-b border-gray-200 dark:border-gray-700 mb-6 gap-2">
+      <div className="flex overflow-x-auto border-b border-gray-200 dark:border-gray-700 mb-6 gap-2">
         <button
           onClick={() => setActiveTab('overview')}
           className={`py-2 px-4 text-sm font-semibold border-b-2 transition-colors ${
@@ -481,7 +443,7 @@ export function AdminDashboardPage() {
             </div>
           }
         >
-          <WardHealthScorecard complaints={complaints} />
+          <WardHealthScorecard complaints={complaints} source={source} loading={loading} error={windowError} />
         </Suspense>
       ) : activeTab === 'map' ? (
         <Suspense
@@ -501,7 +463,7 @@ export function AdminDashboardPage() {
               className="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-300"
             >
               {t('dashboardAggregateError')
-                .replace('{count}', String(DASHBOARD_WINDOW_SIZE))}
+                .replace('{count}', String(complaints.length))}
             </div>
           )}
 

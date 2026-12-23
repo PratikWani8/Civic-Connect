@@ -51,61 +51,6 @@ export async function compressImageForOffline(file, { maxWidth = 1280, quality =
   })
 }
 
-function generateLocalReceiptId(now = new Date()) {
-  const yyyy = now.getFullYear()
-  const mm = String(now.getMonth() + 1).padStart(2, '0')
-  const dd = String(now.getDate()).padStart(2, '0')
-  const token =
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID().replace(/-/g, '').slice(0, 4).toUpperCase()
-      : Math.random().toString(16).slice(2, 6).toUpperCase()
-  return `OFF-${yyyy}${mm}${dd}-${token}`
-}
-
-/**
- * Stores a pending complaint payload (with compressed image Blob and GPS coordinates)
- * in IndexedDB via `idb-keyval` when offline.
- */
-export async function saveOfflineDraftWithIdb(payload) {
-  const now = new Date()
-  const localId =
-    payload.localId ||
-    (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : `idb-${Date.now()}-${Math.random().toString(16).slice(2)}`)
-
-  const compressedPhoto = payload.photoFile
-    ? await compressImageForOffline(payload.photoFile)
-    : (payload.photoBlob || null)
-
-  const record = {
-    ...payload,
-    localId,
-    localReceiptId: payload.localReceiptId || generateLocalReceiptId(now),
-    photoBlob: compressedPhoto,
-    photoFile: compressedPhoto,
-    photoName: compressedPhoto?.name || payload.photoName || null,
-    photoType: compressedPhoto?.type || payload.photoType || null,
-    latitude: payload.latitude ?? null,
-    longitude: payload.longitude ?? null,
-    createdAt: now.toISOString(),
-  }
-
-  await set(localId, record, IDB_DRAFT_STORE)
-
-  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
-    window.dispatchEvent(new CustomEvent(QUEUE_CHANGE_EVENT))
-  }
-
-  return record
-}
-
-/**
- * Retrieves pending offline drafts from `idb-keyval` in FIFO order.
- */
-/**
- * Saves or updates an incomplete complaint draft.
- */
 export async function saveComplaintDraft(payload) {
   if (!payload?.userId) {
     throw new Error('A signed-in user is required to save a complaint draft.')
@@ -176,37 +121,5 @@ export async function removeOfflineDraftWithIdb(localId) {
 
   if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
     window.dispatchEvent(new CustomEvent(QUEUE_CHANGE_EVENT))
-  }
-}
-
-/**
- * Sequentially executes the atomic CMP-YYYY-XXXX counter transaction for each
- * pending offline draft in `idb-keyval`.
- */
-export async function processOfflineDraftQueue(session) {
-  if (!session?.uid || (typeof navigator !== 'undefined' && !navigator.onLine)) {
-    return { syncedCount: 0, syncedReceipts: [] }
-  }
-
-  // Incomplete drafts must never be automatically submitted.
-  const pending = (await getOfflineDraftsWithIdb(session.uid)).filter(
-    (item) => item.isDraft !== true && item.recordType !== 'draft'
-  )
-  const syncedReceipts = []
-
-  for (const draft of pending) {
-    if (typeof navigator !== 'undefined' && !navigator.onLine) break
-    try {
-      await syncOfflineComplaint(draft, session)
-      await removeOfflineDraftWithIdb(draft.localId)
-      syncedReceipts.push(draft.localReceiptId || draft.localId)
-    } catch (err) {
-      console.error('Failed to sync idb-keyval offline draft:', draft.localId, err)
-    }
-  }
-
-  return {
-    syncedCount: syncedReceipts.length,
-    syncedReceipts,
   }
 }

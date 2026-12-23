@@ -42,7 +42,7 @@ export async function fetchDashboardAggregates() {
       countWhere(where('status', '==', 'Reopened')),
       countWhere(where('status', '==', 'In Progress')),
       countWhere(where('status', '==', 'Resolved')),
-      getAggregateFromServer(query(issues(), where('feedback.rating', '>', 0)), {
+      getAggregateFromServer(query(issues(), where('feedback.rating', '>=', 1), where('feedback.rating', '<=', 5)), {
         ratedCount: count(),
         avgRating: average('feedback.rating'),
       }).then((s) => s.data()),
@@ -60,6 +60,7 @@ export async function fetchDashboardAggregates() {
     .sort((a, b) => b.count - a.count || a.department.localeCompare(b.department))
 
   return {
+    updatedAt: Date.now(),
     total,
     // Matches the dashboard's existing definition: Reopened tickets count as pending.
     pending: pendingOnly + reopened,

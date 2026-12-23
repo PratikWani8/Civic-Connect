@@ -753,16 +753,34 @@ export function ReportPage() {
         translatedLanguage: 'en',
         provider: null,
       }
-
-      try {
-        translationResult = await translateComplaint({
-          title: cleanTitle,
-          description: cleanDescription,
-          sourceLanguage,
-          targetLanguage: 'en',
-        })
-      } catch (translationError) {
-        console.warn('Translation skipped; saving original complaint.', translationError)
+      const complaint = {
+        ...fields,
+        wardId: resolvedJurisdiction?.wardId || null,
+        ward: resolvedJurisdiction?.wardId || null,
+        wardName: resolvedJurisdiction?.wardName || null,
+        zoneName: resolvedJurisdiction?.zoneName || null,
+        jurisdictionMeta: resolvedJurisdiction || null,
+        sourceLanguage,
+        latitude: hasLatitude ? lat : null,
+        longitude: hasLongitude ? lng : null,
+        userId: user.uid,
+        photoFile: photoFile || null,
+        audioBlob: voiceNote?.blob || null,
+        audioDuration: voiceNote?.durationSeconds ?? null,
+        audioMimeType: voiceNote?.contentType || null,
+        transcript: voiceNote?.transcript || null,
+        speechLanguage: voiceNote?.speechLanguage || null,
+        severity: triageSeverity || 'Medium',
+        priority: triageSeverity || 'Medium',
+        aiTriage: aiTriageResult ? {
+          category: aiTriageResult.category,
+          department: aiTriageResult.department,
+          confidence: aiTriageResult.confidence,
+          severity: aiTriageResult.severity,
+          source: aiTriageResult.source,
+          suggestedTitle: aiTriageResult.suggestedTitle,
+          suggestedDescription: aiTriageResult.suggestedDescription,
+        } : null,
       }
 
       const rateLimitRef = doc(db, 'reportRateLimits', user.uid)
@@ -965,7 +983,6 @@ export function ReportPage() {
         if (uploadedArtifacts.length > 0) {
           await deleteComplaintEvidence(uploadedArtifacts)
         }
-        throw commitError
       }
       recordSubmissionTimestamp(user.uid, Date.now())
 

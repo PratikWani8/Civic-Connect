@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  QUEUE_CHANGE_EVENT,
   SYNC_STATES,
   calculateBackoffMs,
   enqueueOfflineSubmission,

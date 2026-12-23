@@ -1,6 +1,7 @@
+import { PUBLIC_WINDOW_SIZE, analyticsCoverage, coverageText, snapshotWindow } from '@/utils/municipalAnalytics'
 import { useState, useEffect, useMemo } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { collection, getDocs, limit, query } from 'firebase/firestore'
+import { collection, getDocs, limit, orderBy, query } from 'firebase/firestore'
 import {
   BarChart3,
   CheckCircle2,
@@ -51,6 +52,8 @@ export function TransparencyPortalPage({ embedMode = false }) {
   )
 
   const [rawComplaints, setRawComplaints] = useState([])
+  const [source, setSource] = useState({})
+  const [failed, setFailed] = useState(false)
   const [loading, setLoading] = useState(true)
   const [copiedEmbed, setCopiedEmbed] = useState(false)
 
@@ -64,21 +67,23 @@ export function TransparencyPortalPage({ embedMode = false }) {
         document.head.appendChild(metaDesc)
       }
       metaDesc.content =
-        'Live municipal accountability leaderboard, ward equity index, resolution metrics, and privacy-scrubbed GeoJSON open data feeds.'
+        'Municipal accountability leaderboard, ward equity index, resolution metrics, and privacy-scrubbed GeoJSON open data feeds.'
     }
   }, [isEmbed])
 
   useEffect(() => {
     let active = true
-    getDocs(query(collection(db, 'issues'), limit(500)))
+    getDocs(query(collection(db, 'issues'), orderBy('createdAt', 'desc'), limit(PUBLIC_WINDOW_SIZE + 1)))
       .then((snap) => {
         if (!active) return
-        setRawComplaints(snap.docs.map((d) => ({ id: d.id, ...d.data() })))
+        const { records, source } = snapshotWindow(snap, PUBLIC_WINDOW_SIZE)
+        setSource(source)
+        setRawComplaints(records)
         setLoading(false)
       })
       .catch(() => {
         if (!active) return
-        setRawComplaints([])
+        setFailed(true)
         setLoading(false)
       })
     return () => {
@@ -87,26 +92,23 @@ export function TransparencyPortalPage({ embedMode = false }) {
   }, [])
 
   const metrics = useMemo(
-    () => computeTransparencyMetrics(rawComplaints),
-    [rawComplaints]
+    () => computeTransparencyMetrics(rawComplaints, source.updatedAt),
+    [rawComplaints, source]
   )
 
-  const { wardScorecards } = useMemo(
-    () => calculateWardHealthScorecards(rawComplaints, wards),
-    [rawComplaints, wards]
+  const { wardScorecards, policyVersion } = useMemo(
+    () => calculateWardHealthScorecards(rawComplaints, wards, {}, source.updatedAt),
+    [rawComplaints, wards, source]
   )
 
+  const coverage = analyticsCoverage(source, rawComplaints.length, {}, policyVersion)
   const selectedWardCard = useMemo(
     () =>
       wardScorecards.find((w) => w.wardId === selectedWardId) ||
-      wardScorecards[0] || {
+      {
         wardId: selectedWardId,
         wardName: selectedWardId,
-        healthScore: 85,
-        healthGrade: 'A',
-        slaComplianceRate: 90,
-        citizenSatisfactionStars: 4.3,
-        totalIssues: 0,
+        healthGrade: 'N/A', totalIssues: 0,
       },
     [wardScorecards, selectedWardId]
   )
@@ -121,7 +123,8 @@ export function TransparencyPortalPage({ embedMode = false }) {
   )
 
   const handleExportGeoJson = () => {
-    const geoJson = buildPublicComplaintsGeoJson(rawComplaints)
+    const geoJson = buildPublicComplaintsGeoJson(rawComplaints, source.updatedAt)
+    geoJson.coverage = { ...coverage, exported: geoJson.features.length, filters: { coordinates: 'required' } }
     downloadBlobFile(
       JSON.stringify(geoJson, null, 2),
       `civic-connect-open-data-${formatDateStamp(new Date())}.geojson`,
@@ -134,6 +137,7 @@ export function TransparencyPortalPage({ embedMode = false }) {
     downloadBlobFile(
       JSON.stringify(
         {
+          coverage,
           generatedAt: new Date().toISOString(),
           privacyPolicy: 'PII stripped; GPS coordinates fuzzed to 3 decimal places (~100m grid).',
           count: metrics.scrubbedComplaints.length,
@@ -160,7 +164,7 @@ export function TransparencyPortalPage({ embedMode = false }) {
       'Longitude (Fuzzed)',
       'Upvotes',
       'Created At',
-      'Resolved At',
+      'Resolved At', 'Coverage',
     ]
     const rows = metrics.scrubbedComplaints.map((c) => [
       c.id,
@@ -173,7 +177,7 @@ export function TransparencyPortalPage({ embedMode = false }) {
       c.longitude ?? '',
       c.upvotesCount,
       c.createdAt ?? '',
-      c.resolvedAt ?? '',
+      c.resolvedAt ?? '', coverageText(coverage),
     ])
     downloadCsv(
       `civic-connect-open-data-${formatDateStamp(new Date())}.csv`,
@@ -194,6 +198,8 @@ export function TransparencyPortalPage({ embedMode = false }) {
   }
 
   // Lightweight Embeddable Civic Health Widget view (/transparency/widget)
+  if (failed) return <p className="p-6" role="alert">Public reports could not be loaded. Please try again later.</p>
+  if (isEmbed && loading) return <p role="status">Loading ward data…</p>
   if (isEmbed) {
     return (
       <div
@@ -201,6 +207,7 @@ export function TransparencyPortalPage({ embedMode = false }) {
         className="min-h-screen bg-white dark:bg-gray-950 p-4 flex items-center justify-center"
       >
         <div className="w-full max-w-sm rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-4 shadow-sm space-y-3">
+          <p className="text-xs break-words text-gray-600 dark:text-gray-300">{coverageText(coverage)}</p>
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <div className="flex h-7 w-7 items-center justify-center rounded-md bg-primary-600 text-white">
@@ -210,7 +217,7 @@ export function TransparencyPortalPage({ embedMode = false }) {
                 <p className="text-xs font-bold text-gray-900 dark:text-white">
                   {selectedWardCard.wardName}
                 </p>
-                <p className="text-[10px] text-gray-500">{selectedWardCard.wardId} • Live Health</p>
+                <p className="text-[10px] text-gray-500">{selectedWardCard.wardId} · {selectedWardCard.totalIssues} reports</p>
               </div>
             </div>
             <Badge variant="default" className="text-xs font-bold">
@@ -221,18 +228,18 @@ export function TransparencyPortalPage({ embedMode = false }) {
           <div className="grid grid-cols-3 gap-2 text-center rounded-lg bg-gray-50 dark:bg-gray-800/60 p-2.5">
             <div>
               <p className="text-[10px] text-gray-500">Health</p>
-              <p className="text-sm font-bold text-primary-600">{selectedWardCard.healthScore}/100</p>
+              <p className="text-sm font-bold text-primary-600">{selectedWardCard.healthScore == null ? 'N/A' : selectedWardCard.healthScore + '/100'}</p>
             </div>
             <div>
               <p className="text-[10px] text-gray-500">SLA</p>
               <p className="text-sm font-bold text-emerald-600">
-                {selectedWardCard.slaComplianceRate}%
+                {selectedWardCard.slaComplianceRate == null ? 'N/A' : selectedWardCard.slaComplianceRate + '%'}
               </p>
             </div>
             <div>
               <p className="text-[10px] text-gray-500">Rating</p>
               <p className="text-sm font-bold text-amber-600">
-                {selectedWardCard.citizenSatisfactionStars}★
+                {selectedWardCard.fallbackStars ? 'Unrated (score uses ' + selectedWardCard.fallbackStars + ')' : selectedWardCard.citizenSatisfactionStars ?? 'N/A'}
               </p>
             </div>
           </div>
@@ -291,18 +298,18 @@ export function TransparencyPortalPage({ embedMode = false }) {
               Municipal Civic Transparency Dashboard
             </h1>
             <p className="text-sm text-gray-600 dark:text-gray-400 mt-1 max-w-2xl">
-              Real-time municipal resolution metrics, department SLA rankings, and privacy-anonymized GeoJSON feeds for civic researchers and journalists.
+              Municipal resolution metrics, department SLA rankings, and privacy-anonymized GeoJSON feeds for civic researchers and journalists.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" variant="outline" onClick={handleExportGeoJson} className="gap-1.5 text-xs">
+            <Button size="sm" variant="outline" disabled={loading} onClick={handleExportGeoJson} className="gap-1.5 text-xs">
               <Download className="h-3.5 w-3.5" /> GeoJSON
             </Button>
-            <Button size="sm" variant="outline" onClick={handleExportCsv} className="gap-1.5 text-xs">
+            <Button size="sm" variant="outline" disabled={loading} onClick={handleExportCsv} className="gap-1.5 text-xs">
               <Download className="h-3.5 w-3.5" /> CSV
             </Button>
-            <Button size="sm" variant="outline" onClick={handleExportJson} className="gap-1.5 text-xs">
+            <Button size="sm" variant="outline" disabled={loading} onClick={handleExportJson} className="gap-1.5 text-xs">
               <Download className="h-3.5 w-3.5" /> JSON
             </Button>
           </div>
@@ -314,6 +321,7 @@ export function TransparencyPortalPage({ embedMode = false }) {
           </div>
         ) : (
           <>
+            <p className="text-xs break-words text-gray-600 dark:text-gray-300">Latest by creation date · {coverageText(coverage)}</p>
             {/* Municipal KPI Cards */}
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <Card>
@@ -324,7 +332,7 @@ export function TransparencyPortalPage({ embedMode = false }) {
                       {metrics.totalResolved}
                     </p>
                     <p className="text-[11px] text-gray-400 mt-0.5">
-                      of {metrics.totalIssues} public reports ({metrics.resolutionRate}%)
+                      of {metrics.totalIssues} public reports ({metrics.resolutionRate == null ? 'N/A' : metrics.resolutionRate + '%'})
                     </p>
                   </div>
                   <CheckCircle2 className="h-8 w-8 text-emerald-500/80" />
@@ -336,9 +344,9 @@ export function TransparencyPortalPage({ embedMode = false }) {
                   <div>
                     <p className="text-xs font-medium text-gray-500">Avg Resolution Time</p>
                     <p className="text-2xl font-bold text-blue-600 mt-1">
-                      {metrics.avgCitywideResolutionHours}h
+                      {metrics.avgCitywideResolutionHours == null ? 'N/A' : metrics.avgCitywideResolutionHours + 'h'}
                     </p>
-                    <p className="text-[11px] text-gray-400 mt-0.5">Citywide department average</p>
+                    <p className="text-[11px] text-gray-400 mt-0.5">Average across timed resolutions</p>
                   </div>
                   <Clock className="h-8 w-8 text-blue-500/80" />
                 </CardContent>
@@ -349,7 +357,7 @@ export function TransparencyPortalPage({ embedMode = false }) {
                   <div>
                     <p className="text-xs font-medium text-gray-500">Ward Equity Index</p>
                     <p className="text-2xl font-bold text-indigo-600 mt-1">
-                      {metrics.wardEquityIndex}/100
+                      {metrics.wardEquityIndex == null ? 'N/A' : metrics.wardEquityIndex + '/100'}
                     </p>
                     <p className="text-[11px] text-gray-400 mt-0.5">
                       Cross-ward service parity score
@@ -398,13 +406,13 @@ export function TransparencyPortalPage({ embedMode = false }) {
                               {dept.department}
                             </span>
                             <span className="font-mono text-gray-500">
-                              {dept.avgResolutionHours}h ({dept.resolvedIssues}/{dept.totalIssues})
+                              {dept.avgResolutionHours == null ? 'N/A' : dept.avgResolutionHours + 'h'} ({dept.resolvedIssues}/{dept.totalIssues})
                             </span>
                           </div>
                           <div className="h-2.5 w-full rounded-full bg-gray-100 dark:bg-gray-800 overflow-hidden">
                             <div
                               className="h-full rounded-full bg-primary-600 transition-all"
-                              style={{ width: `${Math.max(4, pct)}%` }}
+                              style={{ width: `${pct}%` }}
                             />
                           </div>
                         </div>
@@ -449,7 +457,7 @@ export function TransparencyPortalPage({ embedMode = false }) {
                                   variant={dept.slaComplianceRate >= 80 ? 'success' : 'secondary'}
                                   className="text-[10px]"
                                 >
-                                  {dept.slaComplianceRate}%
+                                  {dept.slaComplianceRate == null ? 'N/A' : dept.slaComplianceRate + '%'}
                                 </Badge>
                               </td>
                               <td className="py-2.5 text-right font-semibold text-amber-600">
@@ -523,19 +531,19 @@ export function TransparencyPortalPage({ embedMode = false }) {
                       <div>
                         <p className="text-[10px] text-gray-500">Health</p>
                         <p className="text-sm font-bold text-primary-600">
-                          {selectedWardCard.healthScore}/100
+                          {selectedWardCard.healthScore == null ? 'N/A' : selectedWardCard.healthScore + '/100'}
                         </p>
                       </div>
                       <div>
                         <p className="text-[10px] text-gray-500">SLA</p>
                         <p className="text-sm font-bold text-emerald-600">
-                          {selectedWardCard.slaComplianceRate}%
+                          {selectedWardCard.slaComplianceRate == null ? 'N/A' : selectedWardCard.slaComplianceRate + '%'}
                         </p>
                       </div>
                       <div>
                         <p className="text-[10px] text-gray-500">Rating</p>
                         <p className="text-sm font-bold text-amber-600">
-                          {selectedWardCard.citizenSatisfactionStars}★
+                          {selectedWardCard.fallbackStars ? 'Unrated (score uses ' + selectedWardCard.fallbackStars + ')' : selectedWardCard.citizenSatisfactionStars ?? 'N/A'}
                         </p>
                       </div>
                     </div>

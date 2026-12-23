@@ -1,3 +1,4 @@
+import { MemoryRouter } from 'react-router-dom'
 // @vitest-environment jsdom
 
 import { act } from 'react'
@@ -42,7 +43,7 @@ describe('OfflineBanner Component', () => {
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
 
     act(() => {
-      root.render(<OfflineBanner />)
+      root.render(<MemoryRouter><OfflineBanner /></MemoryRouter>)
     })
 
     expect(container.innerHTML).toBe('')
@@ -53,7 +54,7 @@ describe('OfflineBanner Component', () => {
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
 
     act(() => {
-      root.render(<OfflineBanner />)
+      root.render(<MemoryRouter><OfflineBanner /></MemoryRouter>)
     })
 
     const banner = container.querySelector('[role="status"]')
@@ -68,7 +69,7 @@ describe('OfflineBanner Component', () => {
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
 
     act(() => {
-      root.render(<OfflineBanner />)
+      root.render(<MemoryRouter><OfflineBanner /></MemoryRouter>)
     })
 
     expect(container.innerHTML).toBe('')
@@ -88,7 +89,7 @@ describe('OfflineBanner Component', () => {
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
 
     act(() => {
-      root.render(<OfflineBanner />)
+      root.render(<MemoryRouter><OfflineBanner /></MemoryRouter>)
     })
 
     expect(container.querySelector('[role="status"]')).not.toBeNull()
@@ -106,7 +107,7 @@ describe('OfflineBanner Component', () => {
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
 
     act(() => {
-      root.render(<OfflineBanner />)
+      root.render(<MemoryRouter><OfflineBanner /></MemoryRouter>)
     })
 
     expect(addEventListenerSpy).toHaveBeenCalledWith('online', expect.any(Function))
@@ -118,7 +119,7 @@ describe('OfflineBanner Component', () => {
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
 
     act(() => {
-      root.render(<OfflineBanner />)
+      root.render(<MemoryRouter><OfflineBanner /></MemoryRouter>)
     })
 
     act(() => {
@@ -133,7 +134,7 @@ describe('OfflineBanner Component', () => {
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
 
     act(() => {
-      root.render(<OfflineBanner />)
+      root.render(<MemoryRouter><OfflineBanner /></MemoryRouter>)
     })
     expect(container.querySelector('[role="status"]')).toBeNull()
 
@@ -167,7 +168,7 @@ describe('OfflineBanner Component', () => {
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
 
     act(() => {
-      root.render(<OfflineBanner />)
+      root.render(<MemoryRouter><OfflineBanner /></MemoryRouter>)
     })
 
     const banner = container.querySelector('[data-testid="offline-status-banner"]')

@@ -80,8 +80,6 @@ vi.mock('firebase/firestore', () => ({
   doc: (ref, ...parts) => ref === 'issues' ? { id: 'online' } : parts.length ? parts.join('/') : `${ref}/${++runtime.id}`,
   collection: (_db, name) => name,
   documentId: () => '__name__',
-  Timestamp: { fromDate: (d) => d },
-  increment: (n) => n,
   orderBy: () => [],
   startAt: value => ['startAt', value],
   limit: () => [],

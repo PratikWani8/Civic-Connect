@@ -53,7 +53,6 @@ vi.mock('@/utils/offlineSyncQueue', () => {
   })
 
   return {
-    QUEUE_CHANGE_EVENT: 'civic-offline-queue-changed',
     SYNC_STATES,
     subscribeOfflineQueueChanges: () => () => {},
     calculateBackoffMs: (retryCount = 0, baseMs = 2000, maxMs = 300000) =>

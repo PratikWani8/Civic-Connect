@@ -42,10 +42,6 @@ vi.mock('@/utils/idbOfflineDrafts', () => ({
   saveComplaintDraft: vi.fn(async (payload) => ({ localId: payload.localId || 'test-draft-id' })),
   getSavedComplaintDrafts: vi.fn(async () => []),
   removeOfflineDraftWithIdb: vi.fn(async () => {}),
-  saveOfflineDraftWithIdb: mocks.enqueueOfflineSubmission,
-  listOfflineDraftsWithIdb: vi.fn(async () => []),
-  countOfflineDraftsWithIdb: vi.fn(async () => 0),
-  subscribeOfflineDraftChanges: vi.fn(() => () => {}),
 }))
 
 vi.mock('@/firebase/translation', () => ({

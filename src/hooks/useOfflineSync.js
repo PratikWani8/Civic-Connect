@@ -21,7 +21,6 @@ export function useOfflineSync() {
   const isMountedRef = useRef(true)
   const syncingRef = useRef(null)
   const retryTimerRef = useRef(null)
-  const syncComplaintsRef = useRef(null)
   const [pendingCount, setPendingCount] = useState(0)
   const [isOnline, setIsOnline] = useState(
     () => typeof navigator === 'undefined' || navigator.onLine

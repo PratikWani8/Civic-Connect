@@ -3,6 +3,7 @@ import { WifiOff, Inbox, RefreshCw } from 'lucide-react'
 import { useLanguage } from '@/contexts/LanguageContext'
 import { OfflineOutboxModal } from '@/components/citizen/OfflineOutboxModal'
 import { Button } from '@/components/ui/button'
+import { subscribeOfflineQueueChanges } from '@/utils/offlineSyncQueue'
 import { getSavedComplaintDrafts } from '@/utils/idbOfflineDrafts'
 
 export default function OfflineBanner({ userId, queuedCount = 0, onSyncNow }) {
@@ -17,18 +18,26 @@ export default function OfflineBanner({ userId, queuedCount = 0, onSyncNow }) {
   const [outboxOpen, setOutboxOpen] = useState(false)
   const { t } = useLanguage()
 
-  const activeUid = userId ?? auth?.currentUser?.uid ?? null
+  const [draftCount, setDraftCount] = useState(0)
 
-  const refreshQueueCount = useCallback(async () => {
-    try {
-      const [items, drafts] = await Promise.all([getQueuedSubmissions(activeUid), getSavedComplaintDrafts(activeUid)])
-      setQueuedCount(items.length)
-      setDraftCount(drafts.length)
-    } catch {
-      setQueuedCount(0)
-      setDraftCount(0)
+  useEffect(() => {
+    if (!userId) return
+    let active = true
+    const refreshDrafts = async () => {
+      try {
+        const drafts = await getSavedComplaintDrafts(userId)
+        if (active) setDraftCount(drafts.length)
+      } catch {
+        if (active) setDraftCount(0)
+      }
     }
-  }, [activeUid])
+    const unsubscribe = subscribeOfflineQueueChanges(refreshDrafts)
+    refreshDrafts()
+    return () => {
+      active = false
+      unsubscribe()
+    }
+  }, [userId])
 
   useEffect(() => {
     const handleOnline = () => setIsOnline(true)
