@@ -1,6 +1,9 @@
 import { compressImageForOffline } from './idbOfflineDrafts'
 import { findWardForCoordinates } from './geo'
 import { generateIdempotencyKey } from './offlineConcurrency'
+import { generateLocalReceiptId } from './offlineReceipt'
+
+export { generateLocalReceiptId }
 
 const DB_NAME = 'civic-connect-offline-sync'
 const DB_VERSION = 1
@@ -17,21 +20,6 @@ export const SYNC_STATES = Object.freeze({
 })
 
 export const STALE_SYNC_TIMEOUT_MS = 120000
-
-/**
- * Generates an immediate, verifiable local receipt ID (e.g. OFF-20261204-A7F3)
- * for optimistic ticket handoff while offline.
- */
-export function generateLocalReceiptId(now = new Date()) {
-  const yyyy = now.getFullYear()
-  const mm = String(now.getMonth() + 1).padStart(2, '0')
-  const dd = String(now.getDate()).padStart(2, '0')
-  const rawToken =
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID().replace(/-/g, '').slice(0, 4).toUpperCase()
-      : Math.random().toString(16).slice(2, 6).toUpperCase()
-  return `OFF-${yyyy}${mm}${dd}-${rawToken}`
-}
 
 /**
  * Exponential backoff delay in milliseconds (capped at 5 minutes).
