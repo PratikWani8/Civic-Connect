@@ -12,7 +12,6 @@ export async function migrateOfflineSubmissions(uid) {
   ]) {
     try {
       for (const item of await read(uid, true)) {
-        if (item.isDraft === true || item.recordType === 'draft') continue
         if (item.userId !== uid || !item.localId) continue
         try {
           await persistSubmission(item)

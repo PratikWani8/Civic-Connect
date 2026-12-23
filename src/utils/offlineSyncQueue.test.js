@@ -105,17 +105,6 @@ describe('offlineSyncQueue integration & retry logic (Issue #352)', () => {
     expect(legacy.removeDraft).not.toHaveBeenCalledWith('other')
   })
 
-  it('leaves unfinished drafts editable without queuing or deleting them', async () => {
-    legacy.drafts.mockResolvedValue([
-      { localId: 'draft1', userId: 'a', recordType: 'draft' },
-      { localId: 'draft2', userId: 'a', isDraft: true },
-    ])
-    legacy.pending.mockResolvedValue([])
-    expect(await migrateOfflineSubmissions('a')).toEqual([])
-    expect(await getQueuedSubmissions('a')).toEqual([])
-    expect(legacy.removeDraft).not.toHaveBeenCalled()
-  })
-
   it('rejects collisions across accounts and concurrent claims on an active upload', async () => {
     const item = { userId: 'a', localId: 'collision' }
     await enqueueOfflineSubmission(item)

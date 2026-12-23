@@ -1,5 +1,6 @@
 
 import { listAll, ref, uploadBytes, uploadBytesResumable, getBytes, getDownloadURL, deleteObject } from 'firebase/storage'
+import { ref, uploadBytes, uploadBytesResumable, getBytes, getDownloadURL, deleteObject, listAll } from 'firebase/storage'
 import { storage } from './services'
 import { compressImage } from '@/utils/imageCompression'
 
@@ -184,6 +185,15 @@ async function createFileSha256(file) {
         reader.onerror = () => reject(reader.error)
         reader.readAsArrayBuffer(file)
       }))
+  const rawBuffer =
+    file instanceof Uint8Array
+      ? file
+      : typeof file?.arrayBuffer === 'function'
+        ? await file.arrayBuffer()
+        : typeof Response !== 'undefined'
+          ? await new Response(file).arrayBuffer()
+          : new Uint8Array(0)
+  const fileBytes = rawBuffer instanceof Uint8Array ? rawBuffer : new Uint8Array(rawBuffer)
   const digest = await globalThis.crypto.subtle.digest('SHA-256', fileBytes)
   return Array.from(new Uint8Array(digest))
     .map((byte) => byte.toString(16).padStart(2, '0'))
@@ -282,8 +292,12 @@ export async function uploadComplaintPhoto(
   file,
   complaintId,
   customStorage = storage,
-  progressOrAttempt,
-  attemptIdArg = null
+  progressOrAttempt
+) {
+  const onProgress = typeof progressOrAttempt === 'function' ? progressOrAttempt : undefined
+  const attemptId = typeof progressOrAttempt === 'string' ? progressOrAttempt : null
+  onProgressOrAttemptId,
+  attemptIdArg = ''
 ) {
   const onProgress = typeof progressOrAttempt === 'function' ? progressOrAttempt : undefined
   const attemptId = typeof progressOrAttempt === 'string' ? progressOrAttempt : attemptIdArg
