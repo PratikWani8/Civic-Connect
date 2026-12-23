@@ -24,6 +24,11 @@ const WorkerWorkOrderPage = lazy(() =>
     default: m.WorkerWorkOrderPage,
   }))
 )
+const PublicInfrastructurePage = lazy(() =>
+  import('@/pages/public/PublicInfrastructurePage').then((m) => ({
+    default: m.PublicInfrastructurePage,
+  }))
+)
 const DashboardPage = lazy(() => import('@/pages/citizen/DashboardPage').then((m) => ({ default: m.DashboardPage })))
 const ReportPage = lazy(() => import('@/pages/citizen/ReportPage').then((m) => ({ default: m.ReportPage })))
 const MyReportsPage = lazy(() => import('@/pages/citizen/MyReportsPage').then((m) => ({ default: m.MyReportsPage })))
@@ -49,6 +54,7 @@ const AdminUtilityIntelligencePage = lazy(() => import('@/pages/admin/AdminUtili
 const AdminAccessibilityAnalyticsPage = lazy(() => import('@/pages/admin/AdminAccessibilityAnalyticsPage').then((m) => ({ default: m.AdminAccessibilityAnalyticsPage })))
 const AdminAssetsPage = lazy(() => import('@/pages/admin/AdminAssetsPage').then((m) => ({ default: m.AdminAssetsPage })))
 const OfficerDashboardPage = lazy(() => import('@/pages/officer/OfficerDashboardPage').then((m) => ({ default: m.OfficerDashboardPage })))
+const AdminInfrastructurePage = lazy(() => import('@/pages/admin/AdminInfrastructurePage').then((m) => ({ default: m.AdminInfrastructurePage })))
 const OfficerWorkOrderPage = lazy(() => import('@/pages/officer/OfficerWorkOrderPage').then((m) => ({ default: m.OfficerWorkOrderPage })))
 
 const NotFoundPage = lazy(() => import('@/pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage })))
@@ -67,6 +73,7 @@ export function AppRoutes() {
         <Route path="/analytics" element={<CivicAnalyticsPage />} />
         <Route path="/auth" element={<AuthPage />} />
         <Route path="/worker/:ticketId" element={<WorkerWorkOrderPage />} />
+        <Route path="/infrastructure/:assetCode" element={<PublicInfrastructurePage />} />
 
         <Route
           element={
@@ -107,6 +114,7 @@ export function AppRoutes() {
           <Route path="/admin/assets" element={<AdminAssetsPage />} />
           <Route path="/admin/accessibility" element={<AdminAccessibilityAnalyticsPage />} />
           <Route path="/admin/equity" element={<AdminEquityAnalyzerPage />} />
+          <Route path="/admin/infrastructure" element={<AdminInfrastructurePage />} />
           <Route path="/admin/notifications" element={<AdminNotificationsPage />} />
           <Route path="/admin/broadcasts" element={<AdminBroadcastPage />} />
           <Route path="/admin/settings" element={<AdminSettingsPage />} />
