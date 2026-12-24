@@ -180,7 +180,7 @@ export function BulkActionsToolbar({
       <div
         role="region"
         aria-label={t('bulkActionsToolbar')}
-        className={`fixed bottom-6 left-1/2 -translate-x-1/2 z-40 w-[95%] max-w-4xl bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 shadow-2xl rounded-2xl p-3 sm:px-5 sm:py-3.5 flex flex-wrap items-center justify-between gap-3 animate-in fade-in slide-in-from-bottom-5 duration-200 ${className}`}
+        className={`fixed bottom-6 left-1/2 -translate-x-1/2 z-40 w-[95%] max-w-4xl bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 shadow-2xl rounded-2xl p-3 sm:px-5 sm:py-3.5 flex flex-wrap items-center justify-between gap-3 animate-in fade-in slide-in-from-bottom-5 duration-200 motion-reduce:animate-none ${className}`}
       >
         {/* Selection Count and Clear */}
         <div className="flex items-center gap-2 sm:gap-3">
@@ -400,7 +400,7 @@ export function BulkActionsToolbar({
               className="gap-1.5"
               type="button"
             >
-              {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+              {submitting && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />}
               {submitting ? t('bulkApplying') : t('bulkConfirmApply')}
             </Button>
           </DialogFooter>
