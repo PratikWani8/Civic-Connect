@@ -416,4 +416,70 @@ describe('AdminBroadcastPage', () => {
     expect(rt.publish).not.toHaveBeenCalled()
     expect(container.textContent).toContain('define at least 3 points')
   })
+
+  it.each([
+    ['', 'Valid message'],
+    ['   ', 'Valid message'],
+    ['\t\n ', 'Valid message'],
+  ])('rejects empty or whitespace-only title (%j) without publishing', async (badTitle, validMsg) => {
+    await renderPage()
+    emitBroadcast(null)
+
+    await setInput(container.querySelector('#broadcast-title'), badTitle)
+    await setTextarea(container.querySelector('#broadcast-message'), validMsg)
+
+    await act(async () => {
+      submitButton().click()
+    })
+
+    expect(rt.publish).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('Enter a short alert title')
+  })
+
+  it.each([
+    ['Valid Title', ''],
+    ['Valid Title', '   '],
+    ['Valid Title', '\t\n '],
+  ])('rejects empty or whitespace-only message (%j) without publishing', async (validTitle, badMsg) => {
+    await renderPage()
+    emitBroadcast(null)
+
+    await setInput(container.querySelector('#broadcast-title'), validTitle)
+    await setTextarea(container.querySelector('#broadcast-message'), badMsg)
+
+    await act(async () => {
+      submitButton().click()
+    })
+
+    expect(rt.publish).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('Enter the message citizens should see')
+  })
+
+  it('allows submission after correcting previously invalid title and message', async () => {
+    await renderPage()
+    emitBroadcast(null)
+
+    await setInput(container.querySelector('#broadcast-title'), '   ')
+    await setTextarea(container.querySelector('#broadcast-message'), '   ')
+
+    await act(async () => {
+      submitButton().click()
+    })
+    expect(rt.publish).not.toHaveBeenCalled()
+
+    await setInput(container.querySelector('#broadcast-title'), '  Water Supply Notice  ')
+    await setTextarea(container.querySelector('#broadcast-message'), '  Scheduled maintenance tonight.  ')
+
+    await act(async () => {
+      submitButton().click()
+    })
+
+    expect(rt.publish).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'Water Supply Notice',
+        message: 'Scheduled maintenance tonight.',
+      }),
+      { actorUid: 'admin-1' }
+    )
+  })
 })

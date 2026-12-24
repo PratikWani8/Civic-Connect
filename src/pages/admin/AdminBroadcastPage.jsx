@@ -55,6 +55,19 @@ function AdminMapEvents({ onMapClick }) {
   return null
 }
 
+function validateBroadcastContent(rawTitle, rawMessage) {
+  const cleanTitle = typeof rawTitle === 'string' ? rawTitle.trim() : ''
+  const cleanMessage = typeof rawMessage === 'string' ? rawMessage.trim() : ''
+
+  if (!cleanTitle) {
+    return { valid: false, error: 'Enter a short alert title', cleanTitle, cleanMessage }
+  }
+  if (!cleanMessage) {
+    return { valid: false, error: 'Enter the message citizens should see', cleanTitle, cleanMessage }
+  }
+  return { valid: true, error: '', cleanTitle, cleanMessage }
+}
+
 export function AdminBroadcastPage() {
   const { user } = useAuth()
 
@@ -119,18 +132,12 @@ export function AdminBroadcastPage() {
     event.preventDefault()
     if (publishing) return
 
-    const cleanTitle = title.trim()
-    const cleanMessage = message.trim()
-
-    if (!cleanTitle) {
-      setFormError('Enter a short alert title')
+    const validation = validateBroadcastContent(title, message)
+    if (!validation.valid) {
+      setFormError(validation.error)
       return
     }
-
-    if (!cleanMessage) {
-      setFormError('Enter the message citizens should see')
-      return
-    }
+    const { cleanTitle, cleanMessage } = validation
 
     if (targetType === 'polygon' && customPolygonPoints.length < 3) {
       setFormError('Click on the map preview to define at least 3 points for the polygon geofence')
