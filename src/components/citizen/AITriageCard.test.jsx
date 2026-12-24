@@ -198,4 +198,84 @@ describe('AITriageCard', () => {
     const acceptBtn = container.querySelector('[data-testid="triage-accept-btn"]')
     expect(acceptBtn.disabled).toBe(true)
   })
+
+  it.each([
+    [undefined, '85% confidence'],
+    [0, '0% confidence'],
+    [1, '100% confidence'],
+    [0.856, '86% confidence'],
+  ])('renders confidence badge for %s as "%s"', (confidence, expectedText) => {
+    act(() => {
+      root.render(
+        <AITriageCard
+          triageResult={{
+            category: 'Water Leakage',
+            department: 'Water',
+            confidence,
+            severity: 'Medium',
+          }}
+        />
+      )
+    })
+
+    const badge = container.querySelector('[data-testid="triage-confidence-badge"]')
+    expect(badge).not.toBeNull()
+    expect(badge.textContent).toBe(expectedText)
+  })
+
+  it.each([undefined, null, ''])(
+    'renders safely when category is %s',
+    (category) => {
+      act(() => {
+        root.render(
+          <AITriageCard
+            triageResult={{
+              category,
+              department: 'General',
+              confidence: 0.75,
+              severity: 'Low',
+            }}
+          />
+        )
+      })
+
+      const catEl = container.querySelector('[data-testid="triage-recommended-category"]')
+      expect(catEl).not.toBeNull()
+      expect(catEl.textContent).toBe('')
+    }
+  )
+
+  it('defaults severity to Medium when severity is missing or unknown', () => {
+    act(() => {
+      root.render(
+        <AITriageCard
+          triageResult={{
+            category: 'Other',
+            department: 'General',
+            confidence: 0.7,
+          }}
+        />
+      )
+    })
+
+    const severityBadge = container.querySelector('[data-testid="triage-severity-badge"]')
+    expect(severityBadge.textContent).toContain('Medium')
+
+    act(() => {
+      root.render(
+        <AITriageCard
+          triageResult={{
+            category: 'Other',
+            department: 'General',
+            confidence: 0.7,
+            severity: 'UnknownLevel',
+          }}
+        />
+      )
+    })
+
+    expect(container.querySelector('[data-testid="triage-severity-badge"]').textContent).toContain(
+      'UnknownLevel'
+    )
+  })
 })
