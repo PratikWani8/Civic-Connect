@@ -198,6 +198,43 @@ describe('MyReportsPage', () => {
     expect(screen.getByText('statusResolved')).toBeTruthy()
   })
 
+  it('shows a filtered empty state and restores reports when search is cleared', async () => {
+    let snapshotCallback
+    mockOnSnapshot.mockImplementation((_q, _opts, onNext) => {
+      snapshotCallback = onNext
+      return mockUnsubscribe
+    })
+
+    render(<MyReportsPage />)
+
+    await act(async () => {
+      snapshotCallback({
+        metadata: { fromCache: false },
+        docs: [{
+          id: 'rep-1',
+          data: () => ({
+            title: 'Broken Streetlight',
+            category: 'Lighting',
+            status: 'Pending',
+            createdAt: { toDate: () => new Date('2026-01-10T10:00:00Z') },
+          }),
+        }],
+      })
+    })
+
+    fireEvent.change(screen.getByPlaceholderText('searchMyReports'), {
+      target: { value: 'does-not-exist' },
+    })
+
+    expect(screen.getByText('noComplaintsFound')).toBeTruthy()
+    expect(screen.getByText('noComplaintsFoundDescription')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'clearSearch' }))
+
+    expect(screen.getByText('Broken Streetlight')).toBeTruthy()
+    expect(screen.queryByText('noComplaintsFound')).toBeNull()
+  })
+
   it('renders connection error banner when report fetching fails', async () => {
     let errorCallback
     mockOnSnapshot.mockImplementation((_q, _opts, _onNext, onError) => {

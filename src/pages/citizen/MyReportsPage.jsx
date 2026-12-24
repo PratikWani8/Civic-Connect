@@ -132,7 +132,7 @@ export function MyReportsPage() {
         aria-busy={loading}
       >
         {loadError ? (
-          <div className="sm:col-span-2 xl:col-span-3">
+          <div className="sm:col-span-2 xl:col-span-3" role="status" aria-live="polite">
             <ConnectionErrorBanner
               onRetry={() => setReloadKey((k) => k + 1)}
             />
@@ -142,7 +142,7 @@ export function MyReportsPage() {
             <ComplaintCardSkeleton key={i} />
           ))
         ) : complaints.length === 0 ? (
-          <div className="sm:col-span-2 xl:col-span-3">
+          <div className="sm:col-span-2 xl:col-span-3" role="status" aria-live="polite">
             <EmptyState
               variant="reports"
               heading={t('noReportsYet')}
