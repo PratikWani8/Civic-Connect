@@ -54,6 +54,7 @@ const AdminUtilityIntelligencePage = lazy(() => import('@/pages/admin/AdminUtili
 const AdminAccessibilityAnalyticsPage = lazy(() => import('@/pages/admin/AdminAccessibilityAnalyticsPage').then((m) => ({ default: m.AdminAccessibilityAnalyticsPage })))
 const AdminAssetsPage = lazy(() => import('@/pages/admin/AdminAssetsPage').then((m) => ({ default: m.AdminAssetsPage })))
 const OfficerDashboardPage = lazy(() => import('@/pages/officer/OfficerDashboardPage').then((m) => ({ default: m.OfficerDashboardPage })))
+const AdminEquityAnalyzerPage = lazy(() => import('@/pages/admin/AdminEquityAnalyzerPage').then((m) => ({ default: m.AdminEquityAnalyzerPage })))
 const AdminInfrastructurePage = lazy(() => import('@/pages/admin/AdminInfrastructurePage').then((m) => ({ default: m.AdminInfrastructurePage })))
 const OfficerWorkOrderPage = lazy(() => import('@/pages/officer/OfficerWorkOrderPage').then((m) => ({ default: m.OfficerWorkOrderPage })))
 

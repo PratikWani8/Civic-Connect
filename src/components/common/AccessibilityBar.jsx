@@ -81,7 +81,7 @@ export default function AccessibilityBar() {
     )
   }
 
-  const controlClass = 'flex min-h-11 shrink-0 items-center gap-3 px-3 md:size-11 md:justify-center md:px-0 rounded-lg font-semibold hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-600 disabled:opacity-50 dark:hover:bg-slate-700 dark:focus-visible:outline-sky-300'
+  const controlClass = 'flex min-h-11 shrink-0 items-center gap-3 px-3 md:size-11 md:justify-center md:px-0 rounded-lg font-semibold hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 disabled:opacity-50 dark:hover:bg-slate-700'
 
   return (
     <div
@@ -101,43 +101,51 @@ export default function AccessibilityBar() {
       <button
         ref={trigger}
         type="button"
-        onClick={decreaseFont}
-        disabled={fontSize === FONT_SIZES[0]}
-        aria-label={t('decreaseTextSize')}
-        className="rounded-md border px-3 py-2 text-gray-900 hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 disabled:opacity-50 dark:text-white dark:hover:bg-gray-800"
-      >
-        A−
-      </button>
-
-      <button
-        type="button"
-        onClick={() => setFontSize(DEFAULT_SIZE)}
-        aria-label={t('resetTextSize')}
-        className="rounded-md border px-3 py-2 text-gray-900 hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:text-white dark:hover:bg-gray-800"
+        aria-expanded={open}
+        aria-controls="accessibility-controls"
+        onClick={() => open ? closePanel() : setOpen(true)}
+        className="flex min-h-11 items-center gap-2 rounded-full border border-slate-300 bg-white px-4 text-sm font-semibold shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 md:hidden dark:border-slate-600 dark:bg-slate-900"
       >
         {open ? <X size={18} aria-hidden="true" /> : <Accessibility size={18} aria-hidden="true" />}
         {t('accessibilitySettings')}
       </button>
-
-      <button
-        type="button"
-        onClick={increaseFont}
-        disabled={fontSize === FONT_SIZES[FONT_SIZES.length - 1]}
-        aria-label={t('increaseTextSize')}
-        className="rounded-md border px-3 py-2 text-gray-900 hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 disabled:opacity-50 dark:text-white dark:hover:bg-gray-800"
+      <div
+        id="accessibility-controls"
+        className={cn(
+          'max-h-[45dvh] w-full flex-col gap-1 overflow-y-auto bg-white md:max-h-[80dvh] md:w-auto md:flex md:rounded-2xl md:border md:border-slate-300 md:p-1.5 md:shadow-lg dark:border-slate-600 dark:bg-slate-900',
+          open ? 'flex' : 'hidden'
+        )}
       >
-        A+
-      </button>
-
-      <button
-        type="button"
-        onClick={() => setHighContrast((current) => !current)}
-        aria-label={t('toggleHighContrast')}
-        aria-pressed={highContrast}
-        className="rounded-md border px-3 py-2 text-gray-900 hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:text-white dark:hover:bg-gray-800"
-      >
-        {t('highContrast')} {highContrast ? t('on') : t('off')}
-      </button>
+        {[
+          ['decreaseTextSize', 'A−', decreaseFont, fontSize === FONT_SIZES[0]],
+          ['resetTextSize', 'A', () => setFontSize(DEFAULT_SIZE), false],
+          ['increaseTextSize', 'A+', increaseFont, fontSize === FONT_SIZES.at(-1)],
+        ].map(([label, text, onClick, disabled]) => (
+          <button
+            key={label}
+            type="button"
+            onClick={onClick}
+            disabled={disabled}
+            aria-label={t(label)}
+            title={t(label)}
+            className={controlClass}
+          >
+            <span className="w-6">{text}</span>
+            <span className="text-sm md:hidden">{t(label)}</span>
+          </button>
+        ))}
+        <button
+          type="button"
+          onClick={() => setHighContrast((current) => !current)}
+          aria-label={t('toggleHighContrast')}
+          title={t('toggleHighContrast')}
+          aria-pressed={highContrast}
+          className={cn(controlClass, 'border-t border-slate-300 aria-pressed:ring-2 aria-pressed:ring-inset')}
+        >
+          <Contrast aria-hidden="true" size={21} />
+          <span className="text-sm md:hidden">{t('toggleHighContrast')}</span>
+        </button>
+      </div>
     </div>
   )
 }

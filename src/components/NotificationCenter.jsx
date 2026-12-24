@@ -245,7 +245,7 @@ export function NotificationCenter({ className = '' }) {
         />
       ) : (
         <NotificationList
-          notifications={notifications}
+          notifications={sortedNotifications}
           getIcon={(n) => icons[n.type] || '🔔'}
           onItemClick={handleNotificationClick}
           isItemInteractive={(n) => Boolean(n.issueId)}

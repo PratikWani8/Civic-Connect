@@ -774,43 +774,6 @@ export function ComplaintDetailsPage() {
     }
   }
 
- feat/435-resolution-feedback
-  const handleSubmitFeedback = async () => {
-    if (!user?.uid || !complaint || complaint.reportedBy !== user.uid) {
-      toast.error('Only the complaint owner can submit feedback')
-      return
-    }
-
-    if (complaint.status !== 'Resolved') {
-      toast.error('Feedback can only be submitted for resolved complaints')
-      return
-    }
-
-    if (complaint.feedback) {
-      toast.error('Feedback has already been submitted')
-      return
-    }
-
-    if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
-      toast.error('Please select a star rating from 1 to 5')
-      return
-    }
-
-    const comment = feedbackComment.trim()
-    if (comment.length > 2000) {
-      toast.error('Feedback comments must be 2000 characters or fewer')
-      return
-    }
-
-    setSubmittingFeedback(true)
-    try {
-      await updateDoc(doc(db, 'issues', complaint.id), {
-        feedback: {
-          rating,
-          comment,
-          submittedBy: user.uid,
-          submittedAt: serverTimestamp(),
-
   const handleAcceptResolution = async () => {
     if (transitionPending.current) return
     if (!canVerifyOrDispute) {
@@ -896,7 +859,6 @@ export function ComplaintDetailsPage() {
           reason: disputeReason,
           explanation,
           evidence,
-
         },
         { uid: user.uid, role: 'citizen' }
       )
@@ -908,16 +870,11 @@ export function ComplaintDetailsPage() {
       setDisputePhotoPreview(null)
       setDisputeVoiceNote(null)
     } catch (err) {
- feat/435-resolution-feedback
-      toast.error('Unable to submit feedback. Please refresh and try again.')
-      console.error('Feedback submission failed:', err)
-
       console.error('Dispute resolution error:', err)
       if (uploadedArtifacts.length > 0) {
         await deleteComplaintEvidence(uploadedArtifacts).catch(() => {})
       }
       toast.error(err.message || 'Failed to submit dispute')
-
     } finally {
       transitionPending.current = false
       setSaving(false)

@@ -37,13 +37,6 @@ vi.mock('@/utils/syncLock', () => ({
 }))
 
 vi.mock('@/utils/offlineMigration', () => ({ migrateOfflineSubmissions: async () => [] }))
-vi.mock('@/utils/offlineQueue', () => ({
-  getOfflineComplaintCount: vi.fn(async () => runtime.legacyCount),
-  getPendingComplaints: vi.fn(async () => []),
-  markComplaintSyncing: vi.fn(),
-  markComplaintPending: vi.fn(),
-  removeOfflineComplaint: vi.fn(),
-}))
 
 vi.mock('@/utils/offlineSyncQueue', () => {
   const SYNC_STATES = Object.freeze({

@@ -90,8 +90,8 @@ it('is strictly idempotent across repeated and concurrent runs', async () => {
   expect(issue.escalationTier).toBe('L1')
   expect(issue.escalationKeys).toEqual([key])
 
-  const eventWrites = backend.store.history.filter((w) => w.key === 'issues/iss-1/events')
-  const notifWrites = backend.store.history.filter((w) => w.key === 'notifications')
+  const eventWrites = backend.store.history.filter((w) => w.key === `complaintEvents/${key}`)
+  const notifWrites = backend.store.history.filter((w) => w.key === `notifications/${key}`)
   expect(eventWrites).toHaveLength(1)
   expect(notifWrites).toHaveLength(1)
 })
