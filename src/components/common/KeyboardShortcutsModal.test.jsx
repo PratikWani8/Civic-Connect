@@ -277,4 +277,68 @@ describe('KeyboardShortcutsModal', () => {
 
     expect(getDialog()).toBeNull()
   })
+
+  it('registers and cleans up the Escape listener only while open', async () => {
+    const addSpy = vi.spyOn(window, 'addEventListener')
+    const removeSpy = vi.spyOn(window, 'removeEventListener')
+
+    pressKey(document.body, '?', { shiftKey: true })
+    expect(getDialog()).not.toBeNull()
+
+    const keydownAdds = addSpy.mock.calls.filter(([type]) => type === 'keydown')
+    expect(keydownAdds.length).toBeGreaterThanOrEqual(1)
+
+    pressKey(document.body, 'Escape')
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    })
+    expect(getDialog()).toBeNull()
+
+    const keydownRemoves = removeSpy.mock.calls.filter(([type]) => type === 'keydown')
+    expect(keydownRemoves.length).toBeGreaterThanOrEqual(1)
+
+    addSpy.mockRestore()
+    removeSpy.mockRestore()
+  })
+
+  it('handles removed previously focused element safely on close', async () => {
+    const trigger = document.createElement('button')
+    trigger.textContent = 'Temporary trigger'
+    document.body.appendChild(trigger)
+    trigger.focus()
+
+    pressKey(trigger, '?', { shiftKey: true })
+    expect(getDialog()).not.toBeNull()
+
+    trigger.remove()
+
+    expect(() => pressKey(document.body, 'Escape')).not.toThrow()
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    })
+    expect(getDialog()).toBeNull()
+  })
+
+  it('restores focus across repeated open/close cycles', async () => {
+    const trigger = document.createElement('button')
+    trigger.textContent = 'Cycle trigger'
+    document.body.appendChild(trigger)
+
+    for (let i = 0; i < 2; i++) {
+      trigger.focus()
+      pressKey(trigger, '?', { shiftKey: true })
+      expect(getDialog()).not.toBeNull()
+
+      const closeBtn = getDialog().querySelector('button')
+      await act(async () => {
+        closeBtn.click()
+        await new Promise((resolve) => setTimeout(resolve, 50))
+      })
+
+      expect(getDialog()).toBeNull()
+      expect(document.activeElement).toBe(trigger)
+    }
+
+    trigger.remove()
+  })
 })
