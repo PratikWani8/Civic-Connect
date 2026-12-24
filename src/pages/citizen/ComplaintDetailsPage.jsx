@@ -155,6 +155,14 @@ function ComplaintStatusStepper({ status }) {
       aria-label="Complaint progress"
       className="mb-6 rounded-xl border border-gray-200 bg-gradient-to-br from-white via-white to-gray-50/80 p-4 shadow-sm dark:border-gray-800 dark:from-gray-900 dark:via-gray-900 dark:to-gray-900/70 sm:p-6"
     >
+      <div
+        aria-live="polite"
+        aria-atomic="true"
+        className="sr-only"
+        data-testid="complaint-status-announcement"
+      >
+        {status ? `Complaint status: ${status}. ${STEPS[activeStep].description}` : ''}
+      </div>
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="text-base font-semibold text-gray-900 dark:text-white">
@@ -211,6 +219,7 @@ function ComplaintStatusStepper({ status }) {
                 <button
                   type="button"
                   onClick={() => toggleStep(step.id)}
+                  aria-current={active ? 'step' : undefined}
                   aria-expanded={isExpanded}
                   aria-controls={`complaint-step-tooltip-${step.id}`}
                   aria-label={`${step.title}. ${
