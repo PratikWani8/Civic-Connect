@@ -102,4 +102,67 @@ describe('ResolutionTemplateSelector', () => {
 
     expect(container.querySelector('select').disabled).toBe(true)
   })
+
+  it('filters templates by selectedCategory and updates when category changes', () => {
+    const categorizedTemplates = [
+      { id: 't1', title: 'Pothole filled', category: 'Roads', body: 'Body 1' },
+      { id: 't2', title: 'Lamp fixed', category: 'Streetlights', body: 'Body 2' },
+      { id: 't3', title: 'Drain cleared', category: 'Water', body: 'Body 3' },
+    ]
+
+    renderComponent(
+      <ResolutionTemplateSelector
+        templates={categorizedTemplates}
+        selectedCategory="Roads"
+      />
+    )
+
+    let select = container.querySelector('select')
+    expect([...select.options].map((o) => o.textContent)).toEqual([
+      'Choose a canned response…',
+      'Pothole filled',
+    ])
+
+    renderComponent(
+      <ResolutionTemplateSelector
+        templates={categorizedTemplates}
+        selectedCategory="Streetlights"
+      />
+    )
+    expect([...select.options].map((o) => o.textContent)).toEqual([
+      'Choose a canned response…',
+      'Lamp fixed',
+    ])
+
+    renderComponent(
+      <ResolutionTemplateSelector
+        templates={categorizedTemplates}
+        selectedCategory="All"
+      />
+    )
+    expect([...select.options].map((o) => o.textContent)).toEqual([
+      'Choose a canned response…',
+      'Pothole filled',
+      'Lamp fixed',
+      'Drain cleared',
+    ])
+  })
+
+  it('disables select when selectedCategory matches no templates', () => {
+    const categorizedTemplates = [
+      { id: 't1', title: 'Pothole filled', category: 'Roads', body: 'Body 1' },
+      { id: 't2', title: 'Uncategorized', body: 'Body 2' },
+    ]
+
+    renderComponent(
+      <ResolutionTemplateSelector
+        templates={categorizedTemplates}
+        selectedCategory="UnknownCategory"
+      />
+    )
+
+    const select = container.querySelector('select')
+    expect(select.disabled).toBe(true)
+    expect(select.options[0].textContent).toBe('No templates available')
+  })
 })
