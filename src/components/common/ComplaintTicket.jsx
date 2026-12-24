@@ -16,6 +16,9 @@ export function PriorityBadge({ priority, label }) {
 
   return (
     <span
+      role="status"
+      aria-label={`Priority: ${label || priority}`}
+      data-testid="priority-badge"
       className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold ${priorityStyles[normalized]}`}
     >
       <span
