@@ -351,42 +351,44 @@ export function ComplaintsMap({
     return ['All', ...Array.from(set)]
   }, [complaints])
 
-  // Count total complaints with and without valid coordinates
-  const { totalWithCoords, totalMissingCoords } = useMemo(() => {
-    let withCoords = 0
-    let missing = 0
-    if (Array.isArray(complaints)) {
-      for (const c of complaints) {
-        if (parseCoordinates(c)) {
-          withCoords++
-        } else {
-          missing++
-        }
-      }
-    }
-    return { totalWithCoords: withCoords, totalMissingCoords: missing }
-  }, [complaints])
-
-  // Apply filters
-  const filteredComplaints = useMemo(() => {
-    return filterComplaints(complaints, {
-      category: selectedCategory,
-      status: selectedStatus,
-      search: searchTerm,
-    })
-  }, [complaints, selectedCategory, selectedStatus, searchTerm])
-
-  // Points with valid coordinates from filtered results
-  const validFilteredPoints = useMemo(() => {
+  // Memoize complaints with valid, finite, in-bounds coordinates
+  const validComplaints = useMemo(() => {
+    if (!Array.isArray(complaints)) return []
     const list = []
-    for (const c of filteredComplaints) {
+    for (const c of complaints) {
       const coords = parseCoordinates(c)
-      if (coords) {
+      if (
+        coords &&
+        Number.isFinite(coords.lat) &&
+        coords.lat >= -90 &&
+        coords.lat <= 90 &&
+        Number.isFinite(coords.lng) &&
+        coords.lng >= -180 &&
+        coords.lng <= 180
+      ) {
         list.push({ ...c, coords, lat: coords.lat, lng: coords.lng })
       }
     }
     return list
-  }, [filteredComplaints])
+  }, [complaints])
+
+  // Count total complaints with and without valid coordinates
+  const totalWithCoords = validComplaints.length
+  const totalMissingCoords = Array.isArray(complaints)
+    ? complaints.length - validComplaints.length
+    : 0
+
+  // Apply filters
+  const filteredComplaints = useMemo(() => {
+    return filterComplaints(validComplaints, {
+      category: selectedCategory,
+      status: selectedStatus,
+      search: searchTerm,
+    })
+  }, [validComplaints, selectedCategory, selectedStatus, searchTerm])
+
+  // Points with valid coordinates from filtered results
+  const validFilteredPoints = filteredComplaints
 
   const heatmapPoints = useMemo(() => {
     return buildHeatmapPoints(validFilteredPoints)
