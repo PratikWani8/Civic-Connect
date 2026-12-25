@@ -156,6 +156,7 @@ export function ReportPage() {
   const [latitude, setLatitude] = useState('')
   const [longitude, setLongitude] = useState('')
   const [coordinateError, setCoordinateError] = useState('')
+  const [validationErrors, setValidationErrors] = useState({})
   const [submitting, setSubmitting] = useState(false)
   const isSubmittingRef = useRef(false)
   const [cooldownRemaining, setCooldownRemaining] = useState(
@@ -203,6 +204,7 @@ export function ReportPage() {
   const fileInputRef = useRef(null)
   const addressInputRef = useRef(null)
   const titleInputRef = useRef(null)
+  const descriptionInputRef = useRef(null)
   const [voiceNote, setVoiceNote] = useState(null)
 
   // AI Multimodal Vision Triage state
@@ -649,7 +651,32 @@ export function ReportPage() {
 
     if (isSubmittingRef.current || submitting) return
 
-    const remaining = getRemainingCooldown(user?.uid)
+    
+    const errors = {}
+    if (!title.trim()) errors.title = 'Please enter a complaint title.'
+    if (!category.trim()) errors.category = 'Please select a complaint category.'
+    if (!description.trim()) errors.description = 'Please describe the issue.'
+    if (!address.trim()) errors.address = 'Please enter the complaint address.'
+
+    setValidationErrors(errors)
+
+    if (Object.keys(errors).length > 0) {
+      const firstInvalid = ['title', 'category', 'description', 'address']
+        .find((field) => errors[field])
+
+      const elements = {
+        title: titleInputRef.current,
+        category: document.getElementById('complaint-category'),
+        description: descriptionInputRef.current,
+        address: addressInputRef.current,
+      }
+
+      const invalidElement = elements[firstInvalid]
+      invalidElement?.focus?.()
+      invalidElement?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+      return
+    }
+const remaining = getRemainingCooldown(user?.uid)
     if (remaining > 0 || cooldownRemaining > 0) {
       const activeRemaining = remaining > 0 ? remaining : cooldownRemaining
       setCooldownRemaining(activeRemaining)
