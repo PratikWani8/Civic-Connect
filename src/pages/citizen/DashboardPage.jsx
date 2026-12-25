@@ -104,7 +104,10 @@ export function DashboardPage() {
   } = useComplaintEdit(user?.uid)
   const [activeTab, setActiveTab] = useState('overview')
 
-  const total = complaints.length
+  const { total, pending, inProgress, resolved } = useMemo(() => {
+    let pendingCount = 0
+    let inProgressCount = 0
+    let resolvedCount = 0
 
     for (const c of complaints) {
       if (c.status === 'Pending' || c.status === 'Reopened') pendingCount += 1

@@ -52,7 +52,7 @@ describe('BeforeAfterComparisonSlider', () => {
   })
 
   describe('Slider position updates', () => {
-    it('renders the range control at initial position 50 and updates on change', () => {
+    it('starts at 50 and follows a pointer drag', () => {
       render(
         <BeforeAfterComparisonSlider
           beforeImage={BEFORE_SRC}
@@ -60,19 +60,16 @@ describe('BeforeAfterComparisonSlider', () => {
         />
       )
 
-      const rangeInput = screen.getByRole('slider', {
-        name: 'imageComparisonRangeLabel',
-      })
       const handleSlider = screen.getByRole('slider', {
         name: 'beforeAfterSliderLabel',
       })
 
-      expect(rangeInput.value).toBe('50')
       expect(handleSlider.getAttribute('aria-valuenow')).toBe('50')
 
-      fireEvent.change(rangeInput, { target: { value: '75' } })
+      const container = screen.getByTestId('before-after-slider')
+      container.getBoundingClientRect = () => ({ left: 0, width: 100 })
+      fireEvent.pointerDown(container, { clientX: 75 })
 
-      expect(rangeInput.value).toBe('75')
       expect(handleSlider.getAttribute('aria-valuenow')).toBe('75')
     })
 
@@ -103,7 +100,7 @@ describe('BeforeAfterComparisonSlider', () => {
   })
 
   describe('Accessibility', () => {
-    it('exposes accessible slider roles, names, and min/max/now attributes', () => {
+    it('exposes one accessible slider with min/max/now attributes', () => {
       render(
         <BeforeAfterComparisonSlider
           beforeImage={BEFORE_SRC}
@@ -117,12 +114,7 @@ describe('BeforeAfterComparisonSlider', () => {
       expect(handleSlider.getAttribute('aria-valuemin')).toBe('0')
       expect(handleSlider.getAttribute('aria-valuemax')).toBe('100')
       expect(handleSlider.getAttribute('aria-valuenow')).toBe('50')
-
-      const rangeInput = screen.getByRole('slider', {
-        name: 'imageComparisonRangeLabel',
-      })
-      expect(rangeInput.getAttribute('min')).toBe('0')
-      expect(rangeInput.getAttribute('max')).toBe('100')
+      expect(screen.getAllByRole('slider')).toHaveLength(1)
     })
   })
 

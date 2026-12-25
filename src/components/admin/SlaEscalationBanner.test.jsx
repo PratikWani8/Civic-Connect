@@ -352,4 +352,59 @@ describe('SlaEscalationBanner', () => {
       act(() => root.unmount())
     })
   })
+
+  describe('Severity styling and screen-reader priority alerts (Issue #553)', () => {
+    it('renders critical breach with role="alert", aria-live="assertive", and critical styling', () => {
+      const now = Date.parse('2026-11-12T12:00:00Z')
+      vi.spyOn(Date, 'now').mockReturnValue(now)
+
+      const complaints = [
+        complaintFromRemainingTime({
+          id: 'CC-201',
+          now,
+          remainingMs: -15 * 60 * 1000,
+        }),
+      ]
+
+      const { container, root } = renderBanner({
+        complaints,
+        onShowUrgentTickets: vi.fn(),
+      })
+
+      const banner = container.querySelector('[role="alert"]')
+      expect(banner).not.toBeNull()
+      expect(banner.getAttribute('aria-live')).toBe('assertive')
+      expect(banner.className).toContain('bg-red-50')
+      expect(banner.className).toContain('border-red-200')
+
+      act(() => root.unmount())
+    })
+
+    it('renders non-critical warning with role="status", aria-live="polite", and warning styling', () => {
+      const now = Date.parse('2026-11-12T12:00:00Z')
+      vi.spyOn(Date, 'now').mockReturnValue(now)
+
+      const complaints = [
+        complaintFromRemainingTime({
+          id: 'CC-202',
+          now,
+          remainingMs: 45 * 60 * 1000,
+        }),
+      ]
+
+      const { container, root } = renderBanner({
+        complaints,
+        onShowUrgentTickets: vi.fn(),
+      })
+
+      expect(container.querySelector('[role="alert"]')).toBeNull()
+      const banner = container.querySelector('[role="status"]')
+      expect(banner).not.toBeNull()
+      expect(banner.getAttribute('aria-live')).toBe('polite')
+      expect(banner.className).toContain('bg-amber-50')
+      expect(banner.className).toContain('border-amber-200')
+
+      act(() => root.unmount())
+    })
+  })
 })

@@ -9,6 +9,27 @@ import { useLanguage } from '@/contexts/LanguageContext'
 const URGENT_THRESHOLD_MS = 2 * 60 * 60 * 1000
 const DISMISS_KEY = 'civic-connect:sla-escalation-banner:dismissed'
 
+const SEVERITY_STYLES = {
+  critical: {
+    container: 'border-red-200 bg-red-50 dark:border-red-900/60 dark:bg-red-950/20',
+    iconBg: 'bg-red-100 dark:bg-red-900/40',
+    iconColor: 'text-red-600 dark:text-red-400',
+    title: 'text-red-900 dark:text-red-200',
+    subtitle: 'text-red-700 dark:text-red-300',
+    dismiss: 'text-red-500 hover:bg-red-100 hover:text-red-700 dark:hover:bg-red-900/40',
+    meta: 'text-red-800 dark:text-red-200',
+  },
+  warning: {
+    container: 'border-amber-200 bg-amber-50 dark:border-amber-900/60 dark:bg-amber-950/20',
+    iconBg: 'bg-amber-100 dark:bg-amber-900/40',
+    iconColor: 'text-amber-600 dark:text-amber-400',
+    title: 'text-amber-900 dark:text-amber-200',
+    subtitle: 'text-amber-700 dark:text-amber-300',
+    dismiss: 'text-amber-500 hover:bg-amber-100 hover:text-amber-700 dark:hover:bg-amber-900/40',
+    meta: 'text-amber-800 dark:text-amber-200',
+  },
+}
+
 function isActiveComplaint(complaint) {
   return (
     complaint &&
@@ -94,6 +115,7 @@ export function SlaEscalationBanner({
   }
 
   const isBreached = mostUrgent.remainingMs <= 0
+  const severityStyles = isBreached ? SEVERITY_STYLES.critical : SEVERITY_STYLES.warning
   const ticketId = getDisplayId(mostUrgent.complaint)
   const timeText = formatRemainingTime(mostUrgent.remainingMs)
 
@@ -104,14 +126,15 @@ export function SlaEscalationBanner({
         animate={{ opacity: 1, y: 0 }}
         exit={{ opacity: 0, y: 24 }}
         transition={{ duration: 0.25 }}
-        className="mb-6 rounded-xl border border-red-200 bg-red-50 p-4 shadow-sm dark:border-red-900/60 dark:bg-red-950/20"
-        role="alert"
+        className={`mb-6 rounded-xl border p-4 shadow-sm ${severityStyles.container}`}
+        role={isBreached ? 'alert' : 'status'}
+        aria-live={isBreached ? 'assertive' : 'polite'}
         aria-label={t('urgentSlaEscalation')}
       >
         <div className="flex items-start gap-3">
-          <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-red-100 dark:bg-red-900/40">
+          <div className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${severityStyles.iconBg}`}>
             <AlertTriangle
-              className="h-5 w-5 text-red-600 dark:text-red-400"
+              className={`h-5 w-5 ${severityStyles.iconColor}`}
               aria-hidden="true"
             />
           </div>
@@ -119,13 +142,13 @@ export function SlaEscalationBanner({
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <p className="text-sm font-bold text-red-900 dark:text-red-200">
+                <p className={`text-sm font-bold ${severityStyles.title}`}>
                   {isBreached
                     ? t('urgentSlaEscalation')
                     : t('prioritySlaEscalation')}
                 </p>
 
-                <p className="mt-1 text-sm text-red-700 dark:text-red-300">
+                <p className={`mt-1 text-sm ${severityStyles.subtitle}`}>
                   {t('urgentTicketsRequireAttention')
                     .replace('{count}', String(urgentComplaints.length))}
                 </p>
@@ -134,7 +157,7 @@ export function SlaEscalationBanner({
               <button
                 type="button"
                 onClick={handleDismiss}
-                className="rounded-md p-1.5 text-red-500 transition hover:bg-red-100 hover:text-red-700 dark:hover:bg-red-900/40"
+                className={`rounded-md p-1.5 transition ${severityStyles.dismiss}`}
                 aria-label={t('dismissSlaBanner')}
               >
                 <X className="h-4 w-4" aria-hidden="true" />
@@ -142,12 +165,12 @@ export function SlaEscalationBanner({
             </div>
 
             <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
-              <div className="flex items-center gap-1.5 text-red-800 dark:text-red-200">
+              <div className={`flex items-center gap-1.5 ${severityStyles.meta}`}>
                 <span className="font-medium">{t('mostUrgent')}:</span>
                 <span className="font-mono font-bold">{ticketId}</span>
               </div>
 
-              <div className="flex items-center gap-1.5 font-mono font-bold text-red-800 dark:text-red-200">
+              <div className={`flex items-center gap-1.5 font-mono font-bold ${severityStyles.meta}`}>
                 <Clock className="h-3.5 w-3.5" aria-hidden="true" />
 
                 {isBreached ? (

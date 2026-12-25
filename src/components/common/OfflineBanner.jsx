@@ -13,11 +13,6 @@ export default function OfflineBanner({ userId, queuedCount = 0, onSyncNow }) {
   const [outboxOpen, setOutboxOpen] = useState(false)
   const { t } = useLanguage()
 
-  const [queuedCount, setQueuedCount] = useState(0)
-  const [draftCount, setDraftCount] = useState(0)
-  const [outboxOpen, setOutboxOpen] = useState(false)
-  const { t } = useLanguage()
-
   const [draftCount, setDraftCount] = useState(0)
 
   useEffect(() => {
@@ -107,6 +102,7 @@ export default function OfflineBanner({ userId, queuedCount = 0, onSyncNow }) {
               type="button"
               size="sm"
               variant="ghost"
+              disabled={!queuedCount}
               onClick={() => onSyncNow({ forceAll: true })}
               className="h-6 px-2 text-xs gap-1"
             >

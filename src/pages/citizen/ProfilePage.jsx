@@ -46,6 +46,9 @@ export function ProfilePage() {
   const [email] = useState(user?.email || '')
   const [phone, setPhone] = useState('')
   const [address, setAddress] = useState('')
+  const [photoURL, setPhotoURL] = useState(user?.photoURL || '')
+  const [previewUrl, setPreviewUrl] = useState(null)
+  const [uploadingPhoto, setUploadingPhoto] = useState(false)
   const [baseline, setBaseline] = useState({
     name: user?.name || '',
     phone: '',
@@ -120,6 +123,7 @@ export function ProfilePage() {
         if (data.name) setName(data.name)
         setPhone(loadedPhone)
         setAddress(loadedAddress)
+        if (data.photoURL) setPhotoURL(data.photoURL)
         setBaseline({
           name: loadedName,
           phone: loadedPhone,

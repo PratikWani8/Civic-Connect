@@ -251,6 +251,57 @@ export function AdminReportsPage() {
     resetPagination()
   }
 
+  const clearAllFilters = () => {
+    setStatusFilter('all')
+    setSlaFilter('all')
+    setShowUrgentOnly(false)
+    setDepartmentFilter('all')
+    setCategoryFilter('all')
+    setWardFilter('all')
+    setZoneFilter('all')
+    setDateFrom('')
+    setDateTo('')
+    setSearchQuery('')
+    setDebouncedSearch('')
+    setShowSuggestions(false)
+    resetPagination()
+  }
+
+  const activeFilters = [
+    ...(searchQuery.trim() ? [{ key: 'search', label: `Search: ${searchQuery.trim()}` }] : []),
+    ...(statusFilter !== 'all' ? [{ key: 'status', label: `Status: ${statusFilter}` }] : []),
+    ...(departmentFilter !== 'all' ? [{ key: 'department', label: `Department: ${departmentFilter}` }] : []),
+    ...(categoryFilter !== 'all' ? [{ key: 'category', label: `Category: ${categoryFilter}` }] : []),
+    ...(slaFilter !== 'all' ? [{ key: 'sla', label: `SLA: ${slaFilter}` }] : []),
+    ...(wardFilter !== 'all' ? [{ key: 'ward', label: `Ward: ${wardFilter}` }] : []),
+    ...(zoneFilter !== 'all' ? [{ key: 'zone', label: `Zone: ${zoneFilter}` }] : []),
+    ...(showUrgentOnly ? [{ key: 'urgent', label: 'Urgent only' }] : []),
+    ...(dateFrom ? [{ key: 'dateFrom', label: `From: ${dateFrom}` }] : []),
+    ...(dateTo ? [{ key: 'dateTo', label: `To: ${dateTo}` }] : []),
+  ]
+
+  const removeActiveFilter = (key) => {
+    const setters = {
+      status: () => setStatusFilter('all'),
+      department: () => setDepartmentFilter('all'),
+      category: () => setCategoryFilter('all'),
+      sla: () => setSlaFilter('all'),
+      ward: () => setWardFilter('all'),
+      zone: () => setZoneFilter('all'),
+      urgent: () => setShowUrgentOnly(false),
+      dateFrom: () => setDateFrom(''),
+      dateTo: () => setDateTo(''),
+      search: () => {
+        setSearchQuery('')
+        setDebouncedSearch('')
+        setShowSuggestions(false)
+      },
+    }
+
+    setters[key]?.()
+    resetPagination()
+  }
+
   useEffect(() => {
     if (!debouncedSearch) return undefined
 
@@ -807,19 +858,44 @@ export function AdminReportsPage() {
           </SelectContent>
         </Select>
 
-        {showUrgentOnly && (
+      </div>
+
+      {activeFilters.length > 0 && (
+        <section
+          aria-label="Active filters"
+          data-testid="active-filters"
+          className="mb-5 flex flex-wrap items-center gap-2 rounded-lg border border-gray-200 p-3 dark:border-gray-700"
+        >
+          <span className="mr-1 text-sm font-medium text-gray-700 dark:text-gray-300">
+            Active filters:
+          </span>
+          {activeFilters.map((filter) => (
+            <Button
+              key={filter.key}
+              type="button"
+              variant="secondary"
+              size="sm"
+              data-testid={`active-filter-${filter.key}`}
+              aria-label={`Remove ${filter.label} filter`}
+              onClick={() => removeActiveFilter(filter.key)}
+              className="h-8 gap-1.5"
+            >
+              {filter.label}
+              <X aria-hidden="true" className="h-3.5 w-3.5" />
+            </Button>
+          ))}
           <Button
             type="button"
-            variant="secondary"
+            variant="ghost"
             size="sm"
-            onClick={() => setShowUrgentOnly(false)}
-            className="gap-1.5"
+            data-testid="clear-all-filters"
+            onClick={clearAllFilters}
+            className="h-8 text-destructive hover:text-destructive"
           >
-            {t('urgentOnly')}
-            <X className="h-3.5 w-3.5" />
+            Clear all filters
           </Button>
-        )}
-      </div>
+        </section>
+      )}
 
       {!loadError && !loading && filtered.length > 0 && (
         <div className="flex items-center justify-between px-1 py-2 mb-3 text-xs text-gray-500 border-b border-gray-100 dark:border-gray-800">
