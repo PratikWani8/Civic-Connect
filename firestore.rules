@@ -1228,5 +1228,33 @@ service cloud.firestore {
       allow read: if isAdmin() || isOfficer();
       allow create, update, delete: if isAdmin();
     }
+
+    // ---------------------------------------------------------------------
+    // Predictive Civic Infrastructure Maintenance Engine (Admin & Officer)
+    // ---------------------------------------------------------------------
+
+    match /infrastructureRiskAssessments/{assessmentId} {
+      allow read: if isAdmin() || isOfficer();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /infrastructureRiskHistory/{historyId} {
+      allow read: if isAdmin() || isOfficer();
+      // Historical assessments are append-only.
+      allow create: if isAdmin();
+      allow update, delete: if false;
+    }
+
+    match /maintenanceRecommendations/{recId} {
+      allow read: if isAdmin() || isOfficer();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || isOfficer();
+
+      match /history/{historyId} {
+        allow read: if isAdmin() || isOfficer();
+        allow create: if isAdmin() || isOfficer();
+        allow update, delete: if false;
+      }
+    }
   }
 }
