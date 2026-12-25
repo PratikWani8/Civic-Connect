@@ -53,6 +53,22 @@ describe('PriorityBadge', () => {
     }
   )
 
+  it('exposes a meaningful accessible priority label', () => {
+    render(<PriorityBadge priority="high" label="High" />)
+
+    expect(screen.getByRole('status', { name: 'Priority: High' }))
+      .toBeInTheDocument()
+  })
+
+  it('keeps readable contrast classes for light and dark themes', () => {
+    render(<PriorityBadge priority="Critical" />)
+
+    const badge = screen.getByTestId('priority-badge')
+    expect(badge.className).toContain('text-red-800')
+    expect(badge.className).toContain('dark:text-red-300')
+    expect(badge).toHaveTextContent('Critical')
+  })
+
   it('supports lowercase priority values', () => {
     render(<PriorityBadge priority="high" label="High" />)
 
