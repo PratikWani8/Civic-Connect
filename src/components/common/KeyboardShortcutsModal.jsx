@@ -75,9 +75,22 @@ export function KeyboardShortcutsModal() {
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [isSpotlightOpen])
 
+  useEffect(() => {
+    if (!isOpen) return
+
+    const handleEscape = (event) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      setIsOpen(false)
+    }
+
+    window.addEventListener('keydown', handleEscape)
+    return () => window.removeEventListener('keydown', handleEscape)
+  }, [isOpen])
+
   const handleCloseAutoFocus = useCallback((event) => {
     event.preventDefault()
     const previous = previousFocusRef.current
+    previousFocusRef.current = null
 
     if (
       previous &&
