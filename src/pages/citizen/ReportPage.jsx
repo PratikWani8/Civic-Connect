@@ -1,14 +1,8 @@
- feat/437-smart-department-auto-routing
-﻿import { useState, useEffect, useCallback, useRef } from 'react'
-import { useNavigate, Link } from 'react-router-dom'
-
-
 import { enqueueOfflineSubmission } from '@/utils/offlineSyncQueue'
 import { prepareComplaint, submitOnlineComplaint } from '@/firebase/complaintSubmission'
 import { saveComplaintDraft, getSavedComplaintDrafts, removeOfflineDraftWithIdb } from '@/utils/idbOfflineDrafts'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useNavigate, useSearchParams, Link } from 'react-router-dom'
-
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   MapPin, Send, AlertTriangle, ExternalLink, ThumbsUp, Check,
@@ -50,7 +44,6 @@ import {
 } from '@/utils/geo'
 import { ComplaintLocationMap } from '@/components/common/ComplaintLocationMap'
 import toast from 'react-hot-toast'
-import { recommendDepartment } from '@/utils/departmentRouting'
 
 const categories = [
   'Potholes & Road Damage',
@@ -122,6 +115,30 @@ function recordSubmissionTimestamp(uid, time = Date.now()) {
   }
 }
 
+function validateCoordinateBounds(rawLatitude, rawLongitude) {
+  const latStr = rawLatitude == null ? '' : String(rawLatitude).trim()
+  const lngStr = rawLongitude == null ? '' : String(rawLongitude).trim()
+  const hasLatitude = latStr !== ''
+  const hasLongitude = lngStr !== ''
+
+  if (hasLatitude !== hasLongitude) {
+    return 'Enter both latitude and longitude, or leave both blank.'
+  }
+  if (!hasLatitude && !hasLongitude) {
+    return ''
+  }
+
+  const lat = Number(latStr)
+  const lng = Number(lngStr)
+  if (!Number.isFinite(lat) || lat < -90 || lat > 90) {
+    return 'Latitude must be a number between -90 and 90.'
+  }
+  if (!Number.isFinite(lng) || lng < -180 || lng > 180) {
+    return 'Longitude must be a number between -180 and 180.'
+  }
+  return ''
+}
+
 export function ReportPage() {
   const { user } = useAuth()
   const { t } = useLanguage()
@@ -139,6 +156,7 @@ export function ReportPage() {
   const [latitude, setLatitude] = useState('')
   const [longitude, setLongitude] = useState('')
   const [coordinateError, setCoordinateError] = useState('')
+  const [validationErrors, setValidationErrors] = useState({})
   const [submitting, setSubmitting] = useState(false)
   const isSubmittingRef = useRef(false)
   const [cooldownRemaining, setCooldownRemaining] = useState(
@@ -186,6 +204,7 @@ export function ReportPage() {
   const fileInputRef = useRef(null)
   const addressInputRef = useRef(null)
   const titleInputRef = useRef(null)
+  const descriptionInputRef = useRef(null)
   const [voiceNote, setVoiceNote] = useState(null)
 
   // AI Multimodal Vision Triage state
@@ -632,7 +651,32 @@ export function ReportPage() {
 
     if (isSubmittingRef.current || submitting) return
 
-    const remaining = getRemainingCooldown(user?.uid)
+    
+    const errors = {}
+    if (!title.trim()) errors.title = 'Please enter a complaint title.'
+    if (!category.trim()) errors.category = 'Please select a complaint category.'
+    if (!description.trim()) errors.description = 'Please describe the issue.'
+    if (!address.trim()) errors.address = 'Please enter the complaint address.'
+
+    setValidationErrors(errors)
+
+    if (Object.keys(errors).length > 0) {
+      const firstInvalid = ['title', 'category', 'description', 'address']
+        .find((field) => errors[field])
+
+      const elements = {
+        title: titleInputRef.current,
+        category: document.getElementById('complaint-category'),
+        description: descriptionInputRef.current,
+        address: addressInputRef.current,
+      }
+
+      const invalidElement = elements[firstInvalid]
+      invalidElement?.focus?.()
+      invalidElement?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+      return
+    }
+const remaining = getRemainingCooldown(user?.uid)
     if (remaining > 0 || cooldownRemaining > 0) {
       const activeRemaining = remaining > 0 ? remaining : cooldownRemaining
       setCooldownRemaining(activeRemaining)
@@ -646,18 +690,7 @@ export function ReportPage() {
       return
     }
 
-    const hasLatitude = latitude.trim() !== ''
-    const hasLongitude = longitude.trim() !== ''
-    const lat = Number(latitude)
-    const lng = Number(longitude)
-    let nextCoordinateError = ''
-    if (hasLatitude !== hasLongitude) {
-      nextCoordinateError = 'Enter both latitude and longitude, or leave both blank.'
-    } else if (hasLatitude && (!Number.isFinite(lat) || lat < -90 || lat > 90)) {
-      nextCoordinateError = 'Latitude must be a number between -90 and 90.'
-    } else if (hasLongitude && (!Number.isFinite(lng) || lng < -180 || lng > 180)) {
-      nextCoordinateError = 'Longitude must be a number between -180 and 180.'
-    }
+    const nextCoordinateError = validateCoordinateBounds(latitude, longitude)
     if (nextCoordinateError) {
       setCoordinateError(nextCoordinateError)
       toast.error(nextCoordinateError)
@@ -678,80 +711,6 @@ export function ReportPage() {
       if (photoFile) {
         const validation = validateComplaintPhoto(photoFile)
         if (!validation.valid) throw new Error(validation.error)
-      if (!navigator.onLine) {
-        if (photoFile) {
-          const photoValidation = validateComplaintPhoto(photoFile)
-          if (!photoValidation.valid) {
-            toast.error(photoValidation.error)
-            isSubmittingRef.current = false
-            setSubmitting(false)
-            return
-          }
-        }
-
-        const queuedRecord = await enqueueOfflineSubmission({
-          title: cleanTitle,
-          description: cleanDescription,
-          originalTitle: cleanTitle,
-          originalDescription: cleanDescription,
-          category: cleanCategory,
-          address: cleanAddress,
-          latitude: latitude ? parseFloat(latitude) : null,
-          longitude: longitude ? parseFloat(longitude) : null,
-          userId: user.uid,
-          photoFile: photoFile || null,
-          audioBlob: voiceNote?.blob || null,
-          audioDuration: voiceNote?.durationSeconds || null,
-          audioMimeType: voiceNote?.contentType || null,
-          severity: triageSeverity || 'Medium',
-          priority: triageSeverity || 'Medium',
-          aiTriage: aiTriageResult ? {
-            category: aiTriageResult.category,
-            department: aiTriageResult.department,
-            confidence: aiTriageResult.confidence,
-            severity: aiTriageResult.severity,
-            source: aiTriageResult.source,
-            suggestedTitle: aiTriageResult.suggestedTitle,
-            suggestedDescription: aiTriageResult.suggestedDescription,
-          } : null,
-          wardId: resolvedJurisdiction?.wardId || null,
-          ward: resolvedJurisdiction?.wardId || null,
-          wardName: resolvedJurisdiction?.wardName || null,
-          zoneName: resolvedJurisdiction?.zoneName || null,
-          jurisdictionMeta: resolvedJurisdiction || null,
-          upvotesCount: 0,
-          upvoterUids: [],
-          mergedTicketIds: [],
-        })
-
-        if (editingDraftId) await removeOfflineDraftWithIdb(editingDraftId)
-        setEditingDraftId(null)
-        recordSubmissionTimestamp(user.uid, Date.now())
-        setCooldownRemaining(COOLDOWN_SECONDS)
-        isSubmittingRef.current = false
-        setSubmitting(false)
-
-        toast.success(
-          `Saved offline! Receipt ID: ${queuedRecord.localReceiptId}. Will auto-sync when online.`,
-          { duration: 6000 }
-        )
-        navigate('/my-reports', {
-          state: { offlineReceiptId: queuedRecord.localReceiptId },
-        })
-        return
-      }
-
-      // Attest the client before calling protected Cloud Functions.
-      await ensureAppCheckToken()
-
-      // Translation is optional; always preserve the original complaint.
-      let translationResult = {
-        status: 'unavailable',
-        translatedTitle: null,
-        translatedDescription: null,
-        detectedLanguage: sourceLanguage === 'auto' ? null : sourceLanguage,
-        translatedLanguage: 'en',
-        provider: null,
       }
       const complaint = {
         ...fields,
@@ -782,211 +741,21 @@ export function ReportPage() {
           suggestedDescription: aiTriageResult.suggestedDescription,
         } : null,
       }
-
-      const rateLimitRef = doc(db, 'reportRateLimits', user.uid)
-      const existingRateLimit = await getDocFromServer(rateLimitRef)
-      assertReportCooldownElapsed(
-        existingRateLimit.exists() ? existingRateLimit.data()?.lastSubmittedAt : null
-      )
-
-      const issueRef = doc(collection(db, 'issues'))
- feat/437-smart-department-auto-routing
-      batch.set(issueRef, {
-        complaintId,
-        title,
-        description,
-        category,
-        address,
-        latitude: latitude ? parseFloat(latitude) : null,
-        longitude: longitude ? parseFloat(longitude) : null,
-        status: 'Pending',
-        department: recommendDepartment(category, description),
-        reportedBy: user.uid,
-        imageUrl: imageUrl || null,
-        photos: photos || [],
-        endorsedBy: [],
-        endorsementCount: 0,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      })
-      addComplaintEventToBatch(batch, issueRef.id, {
-        actorUid: user.uid,
-        action: 'Complaint submitted',
-        previousStatus: null,
-        newStatus: 'Pending',
-        remarks: description || 'Complaint submitted',
-      })
-      addNotificationToBatch(batch, {
-        recipientRole: 'admin',
-        senderUid: user.uid,
-        issueId: complaintId,
-        type: 'new_complaint',
-        title: 'New Complaint Submitted',
-        message: 'A citizen has submitted a new complaint.',
-      })
-      await batch.commit()
-
-      const attachmentId = issueRef.id
-      const uploadedArtifacts = []
-      let photoUpload = null
-      let audioUpload = null
-
-      try {
-        const uploadPromises = []
-
-        if (photoFile) {
-          uploadPromises.push(
-            uploadComplaintPhoto(photoFile, attachmentId, undefined, setPhotoUploadProgress).then((res) => {
-              if (res) {
-                photoUpload = res
-                if (res.path) uploadedArtifacts.push(res.path)
-              }
-              return res
-            })
-          )
-        }
-
-        if (voiceNote?.blob) {
-          uploadPromises.push(
-            uploadComplaintAudio(
-              voiceNote.blob,
-              attachmentId,
-              voiceNote.durationSeconds
-            ).then((res) => {
-              if (res) {
-                audioUpload = res
-                if (res.path) uploadedArtifacts.push(res.path)
-              }
-              return res
-            })
-          )
-        }
-
-        await Promise.all(uploadPromises)
-      } catch (uploadError) {
-        if (uploadedArtifacts.length > 0) {
-          await deleteComplaintEvidence(uploadedArtifacts)
-        }
-        throw uploadError
+      if (!navigator.onLine) {
+        const { localReceiptId } = await enqueueOfflineSubmission(complaint)
+        toast.success(`Saved offline! Receipt ID: ${localReceiptId}. Will auto-sync when online.`, { duration: 6000 })
+        navigate('/my-reports', { state: { offlineReceiptId: localReceiptId } })
+      } else {
+        const result = await submitOnlineComplaint(complaint, setPhotoUploadProgress)
+        navigate('/complaint-confirmation', { state: { ...result, title } })
       }
-
-      const imageUrl = photoUpload?.downloadUrl || null
-      const photos = photoUpload ? [photoUpload] : []
-      const audioNote = audioUpload
-        ? {
-            url: audioUpload.downloadUrl,
-            path: audioUpload.path,
-            filename: audioUpload.filename,
-            durationSeconds: audioUpload.durationSeconds,
-            contentType: audioUpload.contentType,
-            ...(voiceNote?.transcript ? { transcript: voiceNote.transcript } : {}),
-            ...(voiceNote?.speechLanguage ? { speechLanguage: voiceNote.speechLanguage } : {}),
-          }
-        : null
-
-      let complaintId = null
-      try {
-        await runTransaction(db, async (transaction) => {
-          // Re-check inside the transaction; rules serialize competing submissions.
-          const currentRateLimit = await transaction.get(rateLimitRef)
-          assertReportCooldownElapsed(
-            currentRateLimit.exists() ? currentRateLimit.data()?.lastSubmittedAt : null
-          )
-          complaintId = await allocateComplaintId(transaction)
-          writeReportRateLimit(transaction, rateLimitRef)
-
-          const parsedCoords = parseCoordinates({
-            latitude: latitude ? parseFloat(latitude) : null,
-            longitude: longitude ? parseFloat(longitude) : null,
-          })
-          const geohash = parsedCoords ? encodeGeohash(parsedCoords.lat, parsedCoords.lng, 7) : null
-          const geohashPrefixes = geohash ? getGeohashPrefixes(geohash, 4) : []
-
-          const issuePayload = {
-            complaintId,
-            title: cleanTitle,
-            description: cleanDescription,
-            originalTitle: cleanTitle,
-            originalDescription: cleanDescription,
-            sourceLanguage,
-            detectedLanguage: translationResult.detectedLanguage || (sourceLanguage === 'auto' ? null : sourceLanguage),
-            translatedTitle: translationResult.status === 'translated' ? translationResult.translatedTitle : null,
-            translatedDescription: translationResult.status === 'translated' ? translationResult.translatedDescription : null,
-            translatedLanguage: translationResult.translatedLanguage || 'en',
-            translationStatus: translationResult.status || 'unavailable',
-            translationProvider: translationResult.provider || null,
-            category: cleanCategory,
-            address: cleanAddress,
-            latitude: parsedCoords ? parsedCoords.lat : null,
-            longitude: parsedCoords ? parsedCoords.lng : null,
-            ...(geohash ? { geohash, geohashPrefixes } : {}),
-            status: 'Pending',
-            // AI department recommendations are advisory only. Department is
-            // assigned later by the administrative workflow.
-            department: '',
-            severity: triageSeverity || 'Medium',
-            priority: triageSeverity || 'Medium',
-            aiTriage: aiTriageResult ? {
-              category: aiTriageResult.category,
-              department: aiTriageResult.department,
-              confidence: aiTriageResult.confidence,
-              severity: aiTriageResult.severity,
-              source: aiTriageResult.source,
-              suggestedTitle: aiTriageResult.suggestedTitle,
-              suggestedDescription: aiTriageResult.suggestedDescription,
-            } : null,
-            reportedBy: user.uid,
-            imageUrl,
-            photos,
-            audioNote,
-            endorsedBy: [],
-            endorsementCount: 0,
-            upvotesCount: 0,
-            upvoterUids: [],
-            mergedTicketIds: [],
-            slaDeadline: computeSlaDeadlineTimestamp(cleanCategory, '', new Date()),
-            slaTargetHours: getSlaHoursForCategory(cleanCategory),
-            isEscalated: false,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          }
-
-          if (resolvedJurisdiction?.wardId) {
-            issuePayload.wardId = resolvedJurisdiction.wardId
-            issuePayload.ward = resolvedJurisdiction.wardId
-            issuePayload.wardName = resolvedJurisdiction.wardName
-            issuePayload.zoneName = resolvedJurisdiction.zoneName
-          }
-
-          transaction.set(issueRef, issuePayload)
-          stageGlobalStatsCreate(transaction, issuePayload, db)
-
-          addComplaintEventToBatch(transaction, issueRef.id, {
-            actorUid: user.uid,
-            action: 'Complaint submitted',
-            previousStatus: null,
-            newStatus: 'Pending',
-            remarks: description || 'Complaint submitted',
-          })
-
-
-          addNotificationToBatch(transaction, {
-            recipientRole: 'admin',
-            senderUid: user.uid,
-            issueId: complaintId,
-            type: 'new_complaint',
-            title: 'New Complaint Submitted',
-            message: 'A citizen has submitted a new complaint.',
-          })
-        })
-      } catch (commitError) {
-        if (uploadedArtifacts.length > 0) {
-          await deleteComplaintEvidence(uploadedArtifacts)
+      if (editingDraftId) {
+        try {
+          await removeOfflineDraftWithIdb(editingDraftId)
+        } catch {
+          toast.error('Report submitted, but the saved draft could not be removed.')
         }
       }
-      recordSubmissionTimestamp(user.uid, Date.now())
-
-      if (editingDraftId) await removeOfflineDraftWithIdb(editingDraftId)
       setEditingDraftId(null)
       recordSubmissionTimestamp(user?.uid, Date.now())
       setCooldownRemaining(COOLDOWN_SECONDS)
@@ -1129,6 +898,8 @@ export function ReportPage() {
                   ref={fileInputRef}
                   id="complaint-photo"
                   type="file"
+                  aria-label={t('photoEvidenceOptional')}
+                  aria-describedby="complaint-photo-help"
                   accept="image/jpeg,image/png,image/jpg"
                   capture="environment"
                   className="hidden"
@@ -1149,7 +920,10 @@ export function ReportPage() {
                     <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
                       {t('takeOrUploadPhoto')}
                     </span>
-                    <span className="text-xs text-gray-400 dark:text-gray-500 mt-1">
+                    <span
+                      id="complaint-photo-help"
+                      className="text-xs text-gray-400 dark:text-gray-500 mt-1"
+                    >
                       {t('photoFormatLimit')}
                     </span>
                   </button>
@@ -1321,11 +1095,15 @@ export function ReportPage() {
                     longitude: nextLongitude,
                     address: nextAddress,
                   }) => {
-                    setLatitude(nextLatitude)
-                    setLongitude(nextLongitude)
+                    const nextError = validateCoordinateBounds(nextLatitude, nextLongitude)
+                    setLatitude(nextLatitude ?? '')
+                    setLongitude(nextLongitude ?? '')
                     if (nextAddress) setAddress(nextAddress)
+                    setCoordinateError(nextError)
                     setHasAcknowledgedDuplicate(false)
-                    checkDuplicates(category, nextLatitude, nextLongitude)
+                    if (!nextError) {
+                      checkDuplicates(category, nextLatitude, nextLongitude)
+                    }
                   }}
                 />
               </div>
@@ -1705,13 +1483,8 @@ export function ReportPage() {
                           }}
                         >
                           {hasAcknowledgedDuplicate
- feat/437-smart-department-auto-routing
-                            ? 'âœ“ Confirmed (Proceed below)'
-                            : 'Proceed with New Complaint anyway'}
-
                             ? t('confirmedProceed')
                             : t('proceedWithNewComplaint')}
-
                         </Button>
                       </div>
                     </motion.aside>
@@ -1797,4 +1570,3 @@ export function ReportPage() {
     </div>
   )
 }
-

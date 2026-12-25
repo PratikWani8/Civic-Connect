@@ -8,24 +8,14 @@ import { Toaster } from 'react-hot-toast'
 import { LanguageProvider } from '@/contexts/LanguageContext'
 import KeyboardShortcutsModal from '@/components/common/KeyboardShortcutsModal'
 
-
-import { useOfflineSync } from '@/hooks/useOfflineSync'
+import { useSyncStatus } from '@/hooks/useSyncStatus'
+import { OfflineSyncProvider } from '@/contexts/OfflineSyncContext'
 import OfflineBanner from '@/components/common/OfflineBanner'
 import SyncStatusPill from '@/components/common/SyncStatusPill'
 import AccessibilityBar from '@/components/common/AccessibilityBar'
 
 function OfflineIndicators() {
   const sync = useSyncStatus()
-  return (
-    <>
-      <OfflineBanner key={sync.userId} userId={sync.userId} queuedCount={sync.pendingCount} onSyncNow={sync.syncComplaints} />
-      <SyncStatusPill {...sync} />
-    </>
-  )
-}
-
-function OfflineSyncController() {
-  const sync = useOfflineSync()
   return (
     <>
       <OfflineBanner key={sync.userId} userId={sync.userId} queuedCount={sync.pendingCount} onSyncNow={sync.syncComplaints} />
@@ -41,13 +31,14 @@ function App() {
         <ThemeProvider>
           <LanguageProvider>
             <AuthProvider>
-              <SpotlightProvider>
-                <OfflineSyncController />
-                <KeyboardShortcutsModal />
-                <div className="app-viewport">
-                  <AccessibilityBar />
-                  <AppRoutes />
-                </div>
+              <OfflineSyncProvider>
+                <SpotlightProvider>
+                  <OfflineIndicators />
+                  <KeyboardShortcutsModal />
+                  <div className="app-viewport">
+                    <AccessibilityBar />
+                    <AppRoutes />
+                  </div>
 
                   <Toaster
                     position="top-right"

@@ -14,7 +14,6 @@ vi.mock('@/firebase/config', () => ({
 }))
 vi.mock('@/firebase/appCheck', () => ({ createAppCheck: () => null }))
 vi.mock('firebase/app', () => ({
-  getApps: () => [],
   initializeApp: vi.fn(() => ({ name: '[DEFAULT]' })),
   getApps: vi.fn(() => []),
   getApp: vi.fn(() => ({ name: '[DEFAULT]' })),
@@ -40,16 +39,6 @@ vi.mock('firebase/storage', () => ({
     const reader = new FileReader()
     reader.onload = () => resolve(reader.result)
     reader.readAsArrayBuffer(ref.file)
-  getBytes: vi.fn(async () => new TextEncoder().encode('img-content')),
-  uploadBytesResumable: vi.fn(() => {
-    const snapshot = { bytesTransferred: 12, totalBytes: 12 }
-    return {
-      snapshot,
-      on: vi.fn((_event, onProgress, _onError, onComplete) => {
-        onProgress?.(snapshot)
-        onComplete?.()
-      }),
-    }
   }),
   getDownloadURL: vi.fn(() => Promise.resolve('https://storage.googleapis.com/test-bucket/photo.jpg')),
   deleteObject: vi.fn(() => Promise.resolve()),

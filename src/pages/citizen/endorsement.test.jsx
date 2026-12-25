@@ -22,7 +22,11 @@ vi.mock('react', async original => ({
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { uid: 'citizen-1' } }) }))
 vi.mock('@/firebase/services', () => ({ db: {}, ensureAppCheckToken: vi.fn(async () => null) }))
 vi.mock('@/firebase/endorseComplaint', () => ({ endorseComplaint: vi.fn(), toggleUpvote: vi.fn() }))
-vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn(), Link: () => null }))
+vi.mock('react-router-dom', () => ({
+  useNavigate: () => vi.fn(),
+  useSearchParams: () => [new URLSearchParams()],
+  Link: () => null,
+}))
 vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), info: vi.fn(), error: vi.fn() } }))
 
 function nodes(element) {

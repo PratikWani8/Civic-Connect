@@ -698,4 +698,60 @@ describe('ComplaintsMap Component and GIS Utilities', () => {
       expect(html).toContain('You are inside this alert zone')
     })
   })
+
+  describe('Memoized Valid-Coordinate Filtering (Issue #547)', () => {
+    it('renders markers for valid positive, negative, and boundary coordinates', () => {
+      const complaints = [
+        { id: 'c1', title: 'Pos', category: 'Other', status: 'Pending', latitude: 28.6139, longitude: 77.209 },
+        { id: 'c2', title: 'Neg', category: 'Other', status: 'Pending', latitude: -33.8688, longitude: -151.2093 },
+        { id: 'c3', title: 'MinBound', category: 'Other', status: 'Pending', latitude: -90, longitude: -180 },
+        { id: 'c4', title: 'MaxBound', category: 'Other', status: 'Pending', latitude: 90, longitude: 180 },
+      ]
+
+      const html = renderToStaticMarkup(
+        <LanguageProvider>
+          <ComplaintsMap complaints={complaints} />
+        </LanguageProvider>
+      )
+
+      const markers = html.match(/data-testid="map-marker"/g) || []
+      expect(markers).toHaveLength(4)
+    })
+
+    it('excludes complaints with out-of-range, missing, non-numeric, NaN, or infinite coordinates', () => {
+      const complaints = [
+        { id: 'valid', title: 'Valid', category: 'Other', status: 'Pending', latitude: 28.6139, longitude: 77.209 },
+        { id: 'lat-high', title: 'LatHigh', category: 'Other', status: 'Pending', latitude: 90.1, longitude: 77.209 },
+        { id: 'lat-low', title: 'LatLow', category: 'Other', status: 'Pending', latitude: -90.1, longitude: 77.209 },
+        { id: 'lng-high', title: 'LngHigh', category: 'Other', status: 'Pending', latitude: 28.6139, longitude: 180.1 },
+        { id: 'lng-low', title: 'LngLow', category: 'Other', status: 'Pending', latitude: 28.6139, longitude: -180.1 },
+        { id: 'missing', title: 'Missing', category: 'Other', status: 'Pending' },
+        { id: 'nulls', title: 'Nulls', category: 'Other', status: 'Pending', latitude: null, longitude: null },
+        { id: 'nan', title: 'NaN', category: 'Other', status: 'Pending', latitude: Number.NaN, longitude: 77.209 },
+        { id: 'inf', title: 'Inf', category: 'Other', status: 'Pending', latitude: Infinity, longitude: 77.209 },
+        { id: 'ninf', title: 'NInf', category: 'Other', status: 'Pending', latitude: 28.6139, longitude: -Infinity },
+        { id: 'str', title: 'Str', category: 'Other', status: 'Pending', latitude: 'abc', longitude: '77.209' },
+      ]
+
+      const html = renderToStaticMarkup(
+        <LanguageProvider>
+          <ComplaintsMap complaints={complaints} />
+        </LanguageProvider>
+      )
+
+      const markers = html.match(/data-testid="map-marker"/g) || []
+      expect(markers).toHaveLength(1)
+    })
+
+    it('renders without errors for an empty complaint collection', () => {
+      const html = renderToStaticMarkup(
+        <LanguageProvider>
+          <ComplaintsMap complaints={[]} />
+        </LanguageProvider>
+      )
+
+      expect(html).toContain('data-testid="map-container"')
+      expect(html.match(/data-testid="map-marker"/g) || []).toHaveLength(0)
+    })
+  })
 })

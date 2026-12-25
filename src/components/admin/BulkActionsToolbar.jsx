@@ -400,8 +400,15 @@ export function BulkActionsToolbar({
               className="gap-1.5"
               type="button"
             >
-              {submitting && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />}
-              {submitting ? t('bulkApplying') : t('bulkConfirmApply')}
+              {submitting && (
+                <Loader2
+                  className="h-4 w-4 animate-spin"
+                  aria-hidden="true"
+                />
+              )}
+              <span aria-live="polite" aria-atomic="true">
+                {submitting ? t('bulkApplying') : t('bulkConfirmApply')}
+              </span>
             </Button>
           </DialogFooter>
         </DialogContent>

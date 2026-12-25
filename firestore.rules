@@ -154,37 +154,6 @@ service cloud.firestore {
     match /reportRateLimits/{userId} {
       allow get: if isAuthenticated() && request.auth.uid == userId;
       allow create: if isAuthenticated() &&
- feat/435-resolution-feedback
-                    request.resource.data.reportedBy == request.auth.uid &&
-                    request.resource.data.status == 'Pending';
-      allow update: if isAdmin() ||
-        (
-          isAuthenticated() &&
-          resource.data.reportedBy == request.auth.uid &&
-          resource.data.status == 'Pending' &&
-          request.resource.data.status == 'Pending'
-        ) ||
-        (
-          isAuthenticated() &&
-          resource.data.reportedBy == request.auth.uid &&
-          resource.data.status == 'Resolved' &&
-          !('feedback' in resource.data) &&
-          request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['feedback', 'updatedAt']) &&
-          request.resource.data.feedback.keys()
-            .hasAll(['rating', 'comment', 'submittedBy', 'submittedAt']) &&
-          request.resource.data.feedback.keys()
-            .hasOnly(['rating', 'comment', 'submittedBy', 'submittedAt']) &&
-          request.resource.data.feedback.rating is int &&
-          request.resource.data.feedback.rating >= 1 &&
-          request.resource.data.feedback.rating <= 5 &&
-          request.resource.data.feedback.comment is string &&
-          request.resource.data.feedback.comment.size() <= 2000 &&
-          request.resource.data.feedback.submittedBy == request.auth.uid &&
-          request.resource.data.feedback.submittedAt is timestamp
-        );
-      allow delete: if isAuthenticated() && resource.data.reportedBy == request.auth.uid &&
-
                     request.auth.uid == userId &&
                     request.resource.data.keys().hasOnly(['lastSubmittedAt']) &&
                     request.resource.data.lastSubmittedAt == request.time;
@@ -555,7 +524,6 @@ service cloud.firestore {
       // Deletion is strictly restricted to complaints in Pending status owned by the reporter
       allow delete: if isAuthenticated() &&
                     resource.data.reportedBy == request.auth.uid &&
-
                     resource.data.status == 'Pending';
 
       // Per-user endorsement receipts (/issues/{issueId}/endorsements/{uid})
@@ -1207,6 +1175,15 @@ service cloud.firestore {
     }
 
     // ---------------------------------------------------------------------
+    // Civic Service Equity Analyzer (Admin & Officer only)
+    // ---------------------------------------------------------------------
+
+    match /equityConfigurations/{configId} {
+      allow read: if isAdmin() || isOfficer();
+      allow write: if isAdmin();
+    }
+
+    // ---------------------------------------------------------------------
     // QR-Based Public Infrastructure Identity & Transparent Inspection History
     // Public can read approved assets and verified inspections only.
     // ---------------------------------------------------------------------
@@ -1222,6 +1199,34 @@ service cloud.firestore {
       allow create: if isAdmin() || isOfficer();
       allow update: if isAdmin();
       allow delete: if false;
+    }
+
+    // ---------------------------------------------------------------------
+    // Civic Root-Cause Intelligence Graph (Admin & Officer only)
+    // AI hypotheses cannot modify original complaints; only admins/officers
+    // can view or review root-cause records.
+    // ---------------------------------------------------------------------
+
+    match /issueRelationships/{relId} {
+      allow read: if isAdmin() || isOfficer();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /rootCauses/{rcId} {
+      allow read: if isAdmin() || isOfficer();
+      allow create, update: if isAdmin() || isOfficer();
+      allow delete: if isAdmin();
+    }
+
+    match /rootCauseInvestigations/{invId} {
+      allow read: if isAdmin() || isOfficer();
+      allow create: if isAdmin() || isOfficer();
+      allow update, delete: if false;
+    }
+
+    match /interventionRecommendations/{recId} {
+      allow read: if isAdmin() || isOfficer();
+      allow create, update, delete: if isAdmin();
     }
   }
 }

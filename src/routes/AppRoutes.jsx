@@ -54,7 +54,9 @@ const AdminUtilityIntelligencePage = lazy(() => import('@/pages/admin/AdminUtili
 const AdminAccessibilityAnalyticsPage = lazy(() => import('@/pages/admin/AdminAccessibilityAnalyticsPage').then((m) => ({ default: m.AdminAccessibilityAnalyticsPage })))
 const AdminAssetsPage = lazy(() => import('@/pages/admin/AdminAssetsPage').then((m) => ({ default: m.AdminAssetsPage })))
 const OfficerDashboardPage = lazy(() => import('@/pages/officer/OfficerDashboardPage').then((m) => ({ default: m.OfficerDashboardPage })))
+const AdminEquityAnalyzerPage = lazy(() => import('@/pages/admin/AdminEquityAnalyzerPage').then((m) => ({ default: m.AdminEquityAnalyzerPage })))
 const AdminInfrastructurePage = lazy(() => import('@/pages/admin/AdminInfrastructurePage').then((m) => ({ default: m.AdminInfrastructurePage })))
+const AdminIntelligenceCenterPage = lazy(() => import('@/pages/admin/AdminIntelligenceCenterPage').then((m) => ({ default: m.AdminIntelligenceCenterPage })))
 const OfficerWorkOrderPage = lazy(() => import('@/pages/officer/OfficerWorkOrderPage').then((m) => ({ default: m.OfficerWorkOrderPage })))
 
 const NotFoundPage = lazy(() => import('@/pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage })))
@@ -115,6 +117,7 @@ export function AppRoutes() {
           <Route path="/admin/accessibility" element={<AdminAccessibilityAnalyticsPage />} />
           <Route path="/admin/equity" element={<AdminEquityAnalyzerPage />} />
           <Route path="/admin/infrastructure" element={<AdminInfrastructurePage />} />
+          <Route path="/admin/intelligence" element={<AdminIntelligenceCenterPage />} />
           <Route path="/admin/notifications" element={<AdminNotificationsPage />} />
           <Route path="/admin/broadcasts" element={<AdminBroadcastPage />} />
           <Route path="/admin/settings" element={<AdminSettingsPage />} />

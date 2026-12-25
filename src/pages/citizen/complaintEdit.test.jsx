@@ -28,6 +28,8 @@ vi.mock('react', async original => ({
     const instance = runtime.instance, index = instance.cursor++
     return instance.values[index] ||= { current: initial }
   },
+  useCallback: callback => callback,
+  useMemo: factory => factory(),
   useEffect(effect) { if (!runtime.instance.mounted) runtime.instance.effects.push(effect) },
 }))
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { uid: 'citizen-1', name: 'Citizen' } }) }))

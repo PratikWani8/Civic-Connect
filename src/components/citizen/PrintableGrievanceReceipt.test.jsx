@@ -1,5 +1,8 @@
 
-import { describe, it, expect, beforeEach } from 'vitest'
+// @vitest-environment jsdom
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { LanguageProvider } from '@/contexts/LanguageContext'
 import {
@@ -278,5 +281,135 @@ describe('PrintableGrievanceReceipt Component', () => {
     )
 
     expect(html).toBe('')
+  })
+})
+
+describe('PrintableGrievanceReceipt Copy-to-Clipboard (Issue #552)', () => {
+  let container
+  let root
+  let originalClipboard
+
+  beforeEach(() => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true
+    originalClipboard = navigator.clipboard
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+  })
+
+  afterEach(async () => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: originalClipboard,
+    })
+    if (root) {
+      await act(async () => {
+        root.unmount()
+      })
+    }
+    if (container && container.parentNode) {
+      container.parentNode.removeChild(container)
+    }
+  })
+
+  const sampleComplaint = {
+    id: 'doc-1',
+    complaintId: 'CMP-2026-5520',
+    title: 'Broken Drain',
+    status: 'Pending',
+  }
+
+  it('renders accessible copy button hidden in print and polite live region', async () => {
+    await act(async () => {
+      root.render(
+        <LanguageProvider>
+          <PrintableGrievanceReceipt complaint={sampleComplaint} />
+        </LanguageProvider>
+      )
+    })
+
+    const copyBtn = container.querySelector('button[aria-label="Copy complaint ID"]')
+    expect(copyBtn).not.toBeNull()
+    expect(copyBtn.className).toContain('print:hidden')
+
+    const liveRegion = container.querySelector('[data-testid="copy-complaint-id-status"]')
+    expect(liveRegion).not.toBeNull()
+    expect(liveRegion.getAttribute('aria-live')).toBe('polite')
+    expect(liveRegion.textContent).toBe('')
+  })
+
+  it('copies complaint ID and announces success in aria-live region', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    })
+
+    await act(async () => {
+      root.render(
+        <LanguageProvider>
+          <PrintableGrievanceReceipt complaint={sampleComplaint} />
+        </LanguageProvider>
+      )
+    })
+
+    const copyBtn = container.querySelector('button[aria-label="Copy complaint ID"]')
+    await act(async () => {
+      copyBtn.click()
+    })
+
+    expect(writeText).toHaveBeenCalledTimes(1)
+    expect(writeText).toHaveBeenCalledWith('CMP-2026-5520')
+
+    const liveRegion = container.querySelector('[data-testid="copy-complaint-id-status"]')
+    expect(liveRegion.textContent).toBe('Complaint ID copied successfully.')
+  })
+
+  it('does not announce success when clipboard writeText rejects', async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error('Permission denied'))
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    })
+
+    await act(async () => {
+      root.render(
+        <LanguageProvider>
+          <PrintableGrievanceReceipt complaint={sampleComplaint} />
+        </LanguageProvider>
+      )
+    })
+
+    const copyBtn = container.querySelector('button[aria-label="Copy complaint ID"]')
+    await act(async () => {
+      copyBtn.click()
+    })
+
+    const liveRegion = container.querySelector('[data-testid="copy-complaint-id-status"]')
+    expect(liveRegion.textContent).not.toContain('copied successfully')
+    expect(liveRegion.textContent).toBe('Unable to copy complaint ID.')
+  })
+
+  it('handles missing clipboard API safely without crashing', async () => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: undefined,
+    })
+
+    await act(async () => {
+      root.render(
+        <LanguageProvider>
+          <PrintableGrievanceReceipt complaint={sampleComplaint} />
+        </LanguageProvider>
+      )
+    })
+
+    const copyBtn = container.querySelector('button[aria-label="Copy complaint ID"]')
+    await act(async () => {
+      copyBtn.click()
+    })
+
+    const liveRegion = container.querySelector('[data-testid="copy-complaint-id-status"]')
+    expect(liveRegion.textContent).toBe('Unable to copy complaint ID.')
   })
 })

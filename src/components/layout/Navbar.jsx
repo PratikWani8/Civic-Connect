@@ -46,6 +46,7 @@ export function Navbar({ onMenuClick }) {
   const { language, setLanguage, t } = useLanguage()
 
   const [recentNotifications, setRecentNotifications] = useState([])
+  const [liveAnnouncement, setLiveAnnouncement] = useState('')
   const [adminReceipts, setAdminReceipts] = useState({})
   const displayNotifications = useMemo(() => user?.role === 'admin'
     ? applyAdminReceipts(recentNotifications, adminReceipts)
@@ -57,12 +58,15 @@ export function Navbar({ onMenuClick }) {
   const [requestingPush, setRequestingPush] = useState(false)
 
   const seenIds = useRef(new Set())
+  const announcedStatusByIssue = useRef(new Map())
 
   useEffect(() => {
     if (!user?.uid) return
 
     // Reset notification tracking when the signed-in account changes.
     seenIds.current = new Set()
+    announcedStatusByIssue.current = new Map()
+    setLiveAnnouncement('')
 
     let isInitialSnapshot = true
 
@@ -115,6 +119,24 @@ export function Navbar({ onMenuClick }) {
 
           const data = change.doc.data()
           const icon = icons[data.type] || '🔔'
+
+          // Announce new complaint status updates to screen readers.
+          if (data.type === 'status_update') {
+            const issueKey = data.issueId || change.doc.id
+            const announcement = [data.title, data.message]
+              .filter(Boolean)
+              .join('. ')
+              .trim()
+
+            if (
+              announcement &&
+              announcedStatusByIssue.current.get(issueKey) !== announcement
+            ) {
+              announcedStatusByIssue.current.set(issueKey, announcement)
+              setLiveAnnouncement('')
+              window.setTimeout(() => setLiveAnnouncement(announcement), 50)
+            }
+          }
 
           // Show an in-app notification.
           toast(`${icon} ${data.title}\n${data.message}`, {
@@ -286,6 +308,10 @@ export function Navbar({ onMenuClick }) {
 
   return (
     <header className="sticky top-0 z-30 flex h-16 items-center gap-4 border-b border-gray-200 bg-white/80 px-4 backdrop-blur-xl dark:border-gray-800 dark:bg-gray-950/80 sm:px-6">
+      <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {liveAnnouncement}
+      </span>
+
       <Button
         variant="ghost"
         size="icon"
