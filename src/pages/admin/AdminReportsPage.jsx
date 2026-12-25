@@ -729,7 +729,7 @@ export function AdminReportsPage() {
           value={statusFilter}
           onValueChange={changeFilter(setStatusFilter)}
         >
-          <SelectTrigger className="w-36">
+          <SelectTrigger className="w-36 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-gray-950">
             <SelectValue placeholder={t('allStatus')} />
           </SelectTrigger>
 
@@ -750,7 +750,7 @@ export function AdminReportsPage() {
           value={departmentFilter}
           onValueChange={changeFilter(setDepartmentFilter)}
         >
-          <SelectTrigger className="w-40">
+          <SelectTrigger className="w-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-gray-950">
             <SelectValue placeholder={t('allDepartments')} />
           </SelectTrigger>
 
@@ -778,7 +778,7 @@ export function AdminReportsPage() {
           value={categoryFilter}
           onValueChange={changeFilter(setCategoryFilter)}
         >
-          <SelectTrigger className="w-48">
+          <SelectTrigger className="w-48 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-gray-950">
             <SelectValue placeholder={t('allCategories')} />
           </SelectTrigger>
 
@@ -812,7 +812,7 @@ export function AdminReportsPage() {
         />
 
         <Select value={slaFilter} onValueChange={setSlaFilter}>
-          <SelectTrigger className="w-36">
+          <SelectTrigger className="w-36 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-gray-950">
             <SelectValue placeholder={t('allSla')} />
           </SelectTrigger>
 
@@ -824,7 +824,7 @@ export function AdminReportsPage() {
 
         {/* Municipal Ward Filter (Issue #251) */}
         <Select value={wardFilter} onValueChange={changeFilter(setWardFilter)}>
-          <SelectTrigger className="w-40" data-testid="ward-filter-select">
+          <SelectTrigger className="w-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-gray-950" data-testid="ward-filter-select">
             <SelectValue placeholder={t('allWards') || 'All Wards'} />
           </SelectTrigger>
 
@@ -844,7 +844,7 @@ export function AdminReportsPage() {
 
         {/* Municipal Zone Filter (Issue #251) */}
         <Select value={zoneFilter} onValueChange={changeFilter(setZoneFilter)}>
-          <SelectTrigger className="w-44" data-testid="zone-filter-select">
+          <SelectTrigger className="w-44 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-gray-950" data-testid="zone-filter-select">
             <SelectValue placeholder="All Zones" />
           </SelectTrigger>
 
