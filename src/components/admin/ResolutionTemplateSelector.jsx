@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import { Label } from '@/components/ui/label'
 
 /**
@@ -7,12 +8,19 @@ import { Label } from '@/components/ui/label'
  */
 export function ResolutionTemplateSelector({
   templates = [],
+  selectedCategory = 'All',
   value = '',
   onChange,
   disabled = false,
   id = 'resolution-template',
 }) {
-  const hasTemplates = templates.length > 0
+  const filteredTemplates = useMemo(() => {
+    if (!Array.isArray(templates)) return []
+    if (!selectedCategory || selectedCategory === 'All') return templates
+    return templates.filter((template) => template?.category === selectedCategory)
+  }, [templates, selectedCategory])
+
+  const hasTemplates = filteredTemplates.length > 0
 
   return (
     <div className="space-y-1.5">
@@ -28,7 +36,7 @@ export function ResolutionTemplateSelector({
         <option value="">
           {hasTemplates ? 'Choose a canned response…' : 'No templates available'}
         </option>
-        {templates.map((template) => (
+        {filteredTemplates.map((template) => (
           <option key={template.id} value={template.id}>
             {template.title}
           </option>
