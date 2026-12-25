@@ -1,5 +1,5 @@
 
-import { useMemo } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import QRCode from 'qrcode'
 import {
   Flag,
@@ -8,6 +8,8 @@ import {
   FileText,
   User,
   Building2,
+  Copy,
+  Check,
 } from 'lucide-react'
 import { getDisplayId } from '@/firebase/complaintId'
 import { getSlaTargetDate } from '@/utils/sla'
@@ -126,10 +128,29 @@ export function PrintableGrievanceReceipt({
   className = '',
 }) {
   const { t, language } = useLanguage()
+  const [copyStatus, setCopyStatus] = useState('')
+  const copyPendingRef = useRef(false)
 
   if (!complaint) return null
 
   const displayId = getDisplayId(complaint)
+
+  const handleCopyComplaintId = async () => {
+    if (copyPendingRef.current || !displayId) return
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+      setCopyStatus('error')
+      return
+    }
+    copyPendingRef.current = true
+    try {
+      await navigator.clipboard.writeText(displayId)
+      setCopyStatus('copied')
+    } catch {
+      setCopyStatus('error')
+    } finally {
+      copyPendingRef.current = false
+    }
+  }
   const trackingUrl = getComplaintTrackingUrl(complaint)
   const submissionDate = formatReceiptDate(complaint.createdAt, language)
   const printDate = formatReceiptDate(issuedAt || new Date(), language)
@@ -236,11 +257,36 @@ export function PrintableGrievanceReceipt({
             <span className="text-slate-500 uppercase tracking-wider block text-[10px] font-semibold">
               {t('receiptReferenceId')}
             </span>
+            <div className="flex items-center gap-1.5">
+              <span
+                data-testid="receipt-complaint-id"
+                className="text-base sm:text-lg font-mono font-bold text-slate-900 tracking-wide"
+              >
+                {displayId}
+              </span>
+              <button
+                type="button"
+                onClick={handleCopyComplaintId}
+                aria-label="Copy complaint ID"
+                className="print:hidden inline-flex items-center justify-center rounded p-1 text-slate-600 hover:bg-slate-200 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
+              >
+                {copyStatus === 'copied' ? (
+                  <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+              </button>
+            </div>
             <span
-              data-testid="receipt-complaint-id"
-              className="text-base sm:text-lg font-mono font-bold text-slate-900 tracking-wide"
+              aria-live="polite"
+              className="sr-only print:hidden"
+              data-testid="copy-complaint-id-status"
             >
-              {displayId}
+              {copyStatus === 'copied'
+                ? 'Complaint ID copied successfully.'
+                : copyStatus === 'error'
+                  ? 'Unable to copy complaint ID.'
+                  : ''}
             </span>
           </div>
 
