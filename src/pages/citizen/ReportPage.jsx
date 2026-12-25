@@ -122,6 +122,30 @@ function recordSubmissionTimestamp(uid, time = Date.now()) {
   }
 }
 
+function validateCoordinateBounds(rawLatitude, rawLongitude) {
+  const latStr = rawLatitude == null ? '' : String(rawLatitude).trim()
+  const lngStr = rawLongitude == null ? '' : String(rawLongitude).trim()
+  const hasLatitude = latStr !== ''
+  const hasLongitude = lngStr !== ''
+
+  if (hasLatitude !== hasLongitude) {
+    return 'Enter both latitude and longitude, or leave both blank.'
+  }
+  if (!hasLatitude && !hasLongitude) {
+    return ''
+  }
+
+  const lat = Number(latStr)
+  const lng = Number(lngStr)
+  if (!Number.isFinite(lat) || lat < -90 || lat > 90) {
+    return 'Latitude must be a number between -90 and 90.'
+  }
+  if (!Number.isFinite(lng) || lng < -180 || lng > 180) {
+    return 'Longitude must be a number between -180 and 180.'
+  }
+  return ''
+}
+
 export function ReportPage() {
   const { user } = useAuth()
   const { t } = useLanguage()
@@ -646,18 +670,7 @@ export function ReportPage() {
       return
     }
 
-    const hasLatitude = latitude.trim() !== ''
-    const hasLongitude = longitude.trim() !== ''
-    const lat = Number(latitude)
-    const lng = Number(longitude)
-    let nextCoordinateError = ''
-    if (hasLatitude !== hasLongitude) {
-      nextCoordinateError = 'Enter both latitude and longitude, or leave both blank.'
-    } else if (hasLatitude && (!Number.isFinite(lat) || lat < -90 || lat > 90)) {
-      nextCoordinateError = 'Latitude must be a number between -90 and 90.'
-    } else if (hasLongitude && (!Number.isFinite(lng) || lng < -180 || lng > 180)) {
-      nextCoordinateError = 'Longitude must be a number between -180 and 180.'
-    }
+    const nextCoordinateError = validateCoordinateBounds(latitude, longitude)
     if (nextCoordinateError) {
       setCoordinateError(nextCoordinateError)
       toast.error(nextCoordinateError)
@@ -1321,11 +1334,15 @@ export function ReportPage() {
                     longitude: nextLongitude,
                     address: nextAddress,
                   }) => {
-                    setLatitude(nextLatitude)
-                    setLongitude(nextLongitude)
+                    const nextError = validateCoordinateBounds(nextLatitude, nextLongitude)
+                    setLatitude(nextLatitude ?? '')
+                    setLongitude(nextLongitude ?? '')
                     if (nextAddress) setAddress(nextAddress)
+                    setCoordinateError(nextError)
                     setHasAcknowledgedDuplicate(false)
-                    checkDuplicates(category, nextLatitude, nextLongitude)
+                    if (!nextError) {
+                      checkDuplicates(category, nextLatitude, nextLongitude)
+                    }
                   }}
                 />
               </div>
