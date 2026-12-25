@@ -364,6 +364,52 @@ describe('AdminReportsPage server-side filters', () => {
   })
 })
 
+describe('AdminReportsPage active filters', () => {
+  it('shows active indicators when filters are selected', async () => {
+    await choose(SELECT.status, 'pending')
+    await choose(SELECT.department, 'Water')
+    await choose(SELECT.category, 'Water Leakage')
+
+    expect(el('[data-testid="active-filter-status"]')).not.toBeNull()
+    expect(el('[data-testid="active-filter-department"]')).not.toBeNull()
+    expect(el('[data-testid="active-filter-category"]')).not.toBeNull()
+  })
+
+  it('removes an individual filter without clearing other filters', async () => {
+    await choose(SELECT.status, 'pending')
+    await choose(SELECT.department, 'Water')
+
+    await click(el('[data-testid="active-filter-status"]'))
+
+    expect(latest().options.status).toBe('all')
+    expect(latest().options.department).toBe('Water')
+    expect(el('[data-testid="active-filter-status"]')).toBeNull()
+    expect(el('[data-testid="active-filter-department"]')).not.toBeNull()
+  })
+
+  it('clear all resets all filter controls and server-side query filters', async () => {
+    await choose(SELECT.status, 'pending')
+    await choose(SELECT.department, 'Water')
+    await choose(SELECT.category, 'Water Leakage')
+
+    await click(el('[data-testid="clear-all-filters"]'))
+
+    expect(latest().options).toMatchObject({
+      status: 'all',
+      department: 'all',
+      category: 'all',
+      dateFrom: '',
+      dateTo: '',
+      cursor: null,
+    })
+    expect(el('[data-testid="active-filters"]')).toBeNull()
+  })
+
+  it('does not render active-filter controls when no filters are selected', () => {
+    expect(el('[data-testid="active-filters"]')).toBeNull()
+  })
+})
+
 describe('AdminReportsPage client-side search and SLA', () => {
   it('searches all matching reports and paginates the complete result set', async () => {
     await emit(latest(), page([...make(1, 0, { title: 'Pothole near school' }), ...make(2, 1)], { hasMore: true }))
