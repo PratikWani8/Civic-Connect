@@ -898,6 +898,8 @@ const remaining = getRemainingCooldown(user?.uid)
                   ref={fileInputRef}
                   id="complaint-photo"
                   type="file"
+                  aria-label={t('photoEvidenceOptional')}
+                  aria-describedby="complaint-photo-help"
                   accept="image/jpeg,image/png,image/jpg"
                   capture="environment"
                   className="hidden"
@@ -918,7 +920,10 @@ const remaining = getRemainingCooldown(user?.uid)
                     <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
                       {t('takeOrUploadPhoto')}
                     </span>
-                    <span className="text-xs text-gray-400 dark:text-gray-500 mt-1">
+                    <span
+                      id="complaint-photo-help"
+                      className="text-xs text-gray-400 dark:text-gray-500 mt-1"
+                    >
                       {t('photoFormatLimit')}
                     </span>
                   </button>
