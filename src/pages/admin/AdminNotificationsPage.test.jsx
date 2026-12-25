@@ -1,17 +1,13 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+const mockUser = { uid: 'admin-1' }
 const mockNavigate = vi.fn()
 const mockOnSnapshot = vi.fn()
 const mockUnsubscribe = vi.fn()
-const mockBatchUpdate = vi.fn()
-const mockBatchCommit = vi.fn()
-const mockWriteBatch = vi.fn(() => ({
-  update: mockBatchUpdate,
-  commit: mockBatchCommit,
-}))
-const mockDoc = vi.fn((_db, col, id) => `${col}/${id}`)
 const mockGetDocs = vi.fn()
+const mockMarkAsRead = vi.fn()
+let mockReceipts = {}
 
 vi.mock('react-router-dom', () => ({
   useNavigate: () => mockNavigate,
@@ -29,13 +25,24 @@ vi.mock('firebase/firestore', () => ({
   where: vi.fn(() => 'where-clause'),
   limit: vi.fn(() => 'limit-clause'),
   onSnapshot: (...args) => mockOnSnapshot(...args),
-  doc: (...args) => mockDoc(...args),
-  writeBatch: (...args) => mockWriteBatch(...args),
   getDocs: (...args) => mockGetDocs(...args),
 }))
 
 vi.mock('@/firebase/services', () => ({
   db: {},
+}))
+
+vi.mock('@/hooks/useAuth', () => ({
+  useAuth: () => ({ user: mockUser }),
+}))
+
+vi.mock('@/firebase/notifications', async (importOriginal) => ({
+  ...(await importOriginal()),
+  subscribeAdminReceipts: (_uid, onReceipts) => {
+    onReceipts(mockReceipts)
+    return () => {}
+  },
+  markAdminNotificationsAsRead: (...args) => mockMarkAsRead(...args),
 }))
 
 vi.mock('@/utils/relativeTime', () => ({
@@ -55,12 +62,10 @@ import { AdminNotificationsPage } from './AdminNotificationsPage'
 
 describe('AdminNotificationsPage', () => {
   beforeEach(() => {
+    mockReceipts = {}
+    mockMarkAsRead.mockReset().mockResolvedValue(undefined)
     mockNavigate.mockReset()
     mockUnsubscribe.mockReset()
-    mockBatchUpdate.mockReset()
-    mockBatchCommit.mockReset().mockResolvedValue(undefined)
-    mockWriteBatch.mockClear()
-    mockDoc.mockClear()
     mockGetDocs.mockReset().mockResolvedValue({ empty: true, docs: [] })
     mockOnSnapshot.mockReset().mockImplementation(() => mockUnsubscribe)
   })
@@ -89,10 +94,11 @@ describe('AdminNotificationsPage', () => {
     expect(screen.queryByRole('status', { name: 'loadingNotifications' })).toBeNull()
     expect(screen.getByText('noNotificationsYet')).toBeTruthy()
     expect(screen.getByText('adminNotificationsEmptyDescription')).toBeTruthy()
-    expect(mockWriteBatch).not.toHaveBeenCalled()
+    expect(mockMarkAsRead).not.toHaveBeenCalled()
   })
 
-  it('renders admin notifications with titles, messages, timestamps, and acknowledges only unread ones', async () => {
+  it('renders admin notifications with titles, messages, timestamps, and marks only unread ones as read', async () => {
+    mockReceipts = { 'admin-notif-2': { readAt: 'earlier' } }
     let snapshotCallback
     mockOnSnapshot.mockImplementation((_q, onNext) => {
       snapshotCallback = onNext
@@ -133,15 +139,12 @@ describe('AdminNotificationsPage', () => {
     expect(screen.getByText('Issue #42 escalated to Public Works.')).toBeTruthy()
     expect(screen.getAllByText('5m ago')).toHaveLength(2)
 
-    expect(mockWriteBatch).toHaveBeenCalledTimes(1)
-    expect(mockBatchUpdate).toHaveBeenCalledTimes(1)
-    expect(mockBatchUpdate).toHaveBeenCalledWith('notifications/admin-notif-1', {
-      read: true,
-    })
-    expect(mockBatchCommit).toHaveBeenCalledTimes(1)
+    expect(mockMarkAsRead).toHaveBeenCalledTimes(1)
+    expect(mockMarkAsRead).toHaveBeenCalledWith(['admin-notif-1'], 'admin-1')
   })
 
-  it('does not commit an acknowledgment batch when all notifications are already read', async () => {
+  it('does not mark anything when all notifications are already read', async () => {
+    mockReceipts = { 'admin-notif-read': { readAt: 'earlier' } }
     let snapshotCallback
     mockOnSnapshot.mockImplementation((_q, onNext) => {
       snapshotCallback = onNext
@@ -167,8 +170,7 @@ describe('AdminNotificationsPage', () => {
     })
 
     expect(screen.getByText('Already Acknowledged')).toBeTruthy()
-    expect(mockWriteBatch).not.toHaveBeenCalled()
-    expect(mockBatchCommit).not.toHaveBeenCalled()
+    expect(mockMarkAsRead).not.toHaveBeenCalled()
   })
 
   it('navigates to the linked report when clicking a notification with issueId and cleans up listener on unmount', async () => {

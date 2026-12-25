@@ -1211,6 +1211,16 @@ describe('Firestore Security Rules (Issue #20 Hardening)', () => {
       )
     })
 
+    it('restricts equity configuration to staff reads and admin writes', async () => {
+      const officer = testEnv.authenticatedContext('officer-dan', { role: 'officer' }).firestore()
+      const config = (db) => doc(db, 'equityConfigurations', 'default')
+
+      await assertSucceeds(setDoc(config(admin()), { weights: {} }))
+      await assertSucceeds(getDoc(config(officer)))
+      await assertFails(setDoc(config(officer), { weights: {} }))
+      await assertFails(getDoc(config(alice())))
+    })
+
     it('restricts settings writes and validates resolution templates', async () => {
       await assertSucceeds(getDoc(doc(alice(), 'settings', 'resolutionTemplates')))
       await assertFails(getDoc(doc(alice(), 'settings', 'privateSetting')))

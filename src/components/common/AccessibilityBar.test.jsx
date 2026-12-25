@@ -163,7 +163,7 @@ describe('AccessibilityBar', () => {
     expect(contrastButton).toHaveAttribute('aria-pressed', 'false')
 
     const buttons = screen.getAllByRole('button')
-    expect(buttons).toHaveLength(4)
+    expect(buttons).toHaveLength(5)
     for (const button of buttons) {
       expect(button).toHaveClass('focus-visible:outline-none')
       expect(button).toHaveClass('focus-visible:ring-2')
