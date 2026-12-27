@@ -125,3 +125,26 @@ export async function updateRecommendationStatus(
 
   await batch.commit()
 }
+
+export async function fetchAssessmentHistory(assessmentId, customDb = db) {
+  if (!assessmentId) return []
+  const q = query(
+    collection(customDb, RISK_HISTORY_COLLECTION),
+    orderBy('recordedAt', 'desc')
+  )
+  const snap = await getDocs(q)
+  return snap.docs
+    .map((d) => ({ id: d.id, ...d.data() }))
+    .filter((entry) => entry.assessmentId === assessmentId)
+    .slice(0, 12)
+}
+
+export async function fetchRecommendationHistory(recommendationId, customDb = db) {
+  if (!recommendationId) return []
+  const q = query(
+    collection(customDb, RECOMMENDATIONS_COLLECTION, recommendationId, 'history'),
+    orderBy('createdAt', 'desc')
+  )
+  const snap = await getDocs(q)
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+}
