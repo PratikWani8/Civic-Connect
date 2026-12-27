@@ -5,11 +5,16 @@ import 'leaflet/dist/leaflet.css'
 import {
   Activity,
   AlertTriangle,
+  Download,
   Map as MapIcon,
   RefreshCw,
+  Search,
+  TrendingDown,
+  TrendingUp,
   Wrench,
 } from 'lucide-react'
 import { useAuth } from '@/hooks/useAuth'
+import { toCsv, downloadCsv, formatDateStamp } from '@/utils/csv'
 import {
   MAINTENANCE_DISCLAIMER,
   RECOMMENDATION_STATUSES,
@@ -19,7 +24,9 @@ import {
 } from '../config'
 import { generateAssessmentsAndRecommendations } from '../utils/riskEngine'
 import {
+  fetchAssessmentHistory,
   fetchComplaintsForRiskAnalysis,
+  fetchRecommendationHistory,
   persistRiskReassessment,
   updateRecommendationStatus,
 } from '../services/maintenanceService'
@@ -34,9 +41,13 @@ export function InfrastructureIntelligencePage() {
 
   const [categoryFilter, setCategoryFilter] = useState('all')
   const [riskFilter, setRiskFilter] = useState('all')
+  const [departmentFilter, setDepartmentFilter] = useState('all')
+  const [searchTerm, setSearchTerm] = useState('')
   const [selectedAssessment, setSelectedAssessment] = useState(null)
+  const [assessmentHistory, setAssessmentHistory] = useState([])
   const [selectedRec, setSelectedRec] = useState(null)
-  const [recForm, setRecForm] = useState({ status: 'under_review', notes: '' })
+  const [recHistory, setRecHistory] = useState([])
+  const [recForm, setRecForm] = useState({ status: 'under_review', notes: '', departmentId: '' })
 
   useEffect(() => {
     let active = true
@@ -63,13 +74,71 @@ export function InfrastructureIntelligencePage() {
     return [...s].sort()
   }, [analysis.assessments])
 
+  const departments = useMemo(() => {
+    const s = new Set(analysis.assessments.map((a) => a.departmentId).filter(Boolean))
+    return [...s].sort()
+  }, [analysis.assessments])
+
   const filteredAssessments = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase()
     return analysis.assessments.filter((a) => {
       if (categoryFilter !== 'all' && a.category !== categoryFilter) return false
       if (riskFilter !== 'all' && a.riskLevel !== riskFilter) return false
-      return true
+      if (departmentFilter !== 'all' && a.departmentId !== departmentFilter) return false
+      if (!q) return true
+      return [a.category, a.departmentId, a.riskLevel]
+        .filter(Boolean)
+        .some((v) => String(v).toLowerCase().includes(q))
     })
-  }, [analysis.assessments, categoryFilter, riskFilter])
+  }, [analysis.assessments, categoryFilter, riskFilter, departmentFilter, searchTerm])
+
+  useEffect(() => {
+    if (!selectedAssessment?.id) {
+      setAssessmentHistory([])
+      return
+    }
+    fetchAssessmentHistory(selectedAssessment.id)
+      .then(setAssessmentHistory)
+      .catch(() => setAssessmentHistory([]))
+  }, [selectedAssessment?.id])
+
+  useEffect(() => {
+    if (!selectedRec?.id) {
+      setRecHistory([])
+      return
+    }
+    fetchRecommendationHistory(selectedRec.id)
+      .then(setRecHistory)
+      .catch(() => setRecHistory([]))
+  }, [selectedRec?.id])
+
+  const handleExportCsv = () => {
+    const headers = [
+      'Assessment ID',
+      'Category',
+      'Department',
+      'Latitude',
+      'Longitude',
+      'Complaints',
+      'Risk Score',
+      'Risk Level',
+      'Data Completeness',
+      'Contributing Factors',
+    ]
+    const rows = filteredAssessments.map((a) => [
+      a.id,
+      a.category,
+      a.departmentId,
+      a.location.latitude,
+      a.location.longitude,
+      a.complaintCount,
+      a.riskScore,
+      a.riskLevel,
+      `${Math.round(a.dataCompleteness * 100)}%`,
+      a.contributingFactors.join(' | '),
+    ])
+    downloadCsv(`infrastructure-risk-${formatDateStamp()}.csv`, toCsv([headers, ...rows]))
+  }
 
   const kpis = useMemo(() => {
     const critical = analysis.assessments.filter((a) => a.riskLevel === 'CRITICAL').length
@@ -142,15 +211,25 @@ export function InfrastructureIntelligencePage() {
             Explainable risk scoring, recurring failure hotspots, and preventive maintenance lifecycle management.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={handleReassess}
-          disabled={saving || loading}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 disabled:opacity-50"
-        >
-          <RefreshCw className={`h-4 w-4 ${saving ? 'animate-spin' : ''}`} />
-          {saving ? 'Saving...' : 'Run Reassessment & Save'}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200"
+          >
+            <Download className="h-4 w-4" />
+            Export CSV
+          </button>
+          <button
+            type="button"
+            onClick={handleReassess}
+            disabled={saving || loading}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 disabled:opacity-50"
+          >
+            <RefreshCw className={`h-4 w-4 ${saving ? 'animate-spin' : ''}`} />
+            {saving ? 'Saving...' : 'Run Reassessment & Save'}
+          </button>
+        </div>
       </div>
 
       <div className="flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
@@ -177,6 +256,16 @@ export function InfrastructureIntelligencePage() {
 
       {/* Filters */}
       <div className="flex flex-wrap items-center gap-2">
+        <div className="relative min-w-[200px] flex-1 max-w-xs">
+          <Search className="absolute left-3 top-2 h-4 w-4 text-gray-400" />
+          <input
+            type="text"
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            placeholder="Search category or department..."
+            className="w-full rounded-lg border border-gray-300 bg-white py-1.5 pl-9 pr-3 text-xs dark:border-gray-700 dark:bg-gray-900 dark:text-white"
+          />
+        </div>
         <select
           value={categoryFilter}
           onChange={(e) => setCategoryFilter(e.target.value)}
@@ -185,6 +274,16 @@ export function InfrastructureIntelligencePage() {
           <option value="all">All Categories</option>
           {categories.map((c) => (
             <option key={c} value={c}>{c}</option>
+          ))}
+        </select>
+        <select
+          value={departmentFilter}
+          onChange={(e) => setDepartmentFilter(e.target.value)}
+          className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs dark:border-gray-700 dark:bg-gray-900 dark:text-white"
+        >
+          <option value="all">All Departments</option>
+          {departments.map((d) => (
+            <option key={d} value={d}>{d}</option>
           ))}
         </select>
         <select
@@ -313,6 +412,36 @@ export function InfrastructureIntelligencePage() {
                 <p className="text-gray-500">
                   Data completeness: {Math.round(selectedAssessment.dataCompleteness * 100)}%
                 </p>
+
+                {/* Risk History & Trend */}
+                <div className="border-t border-gray-200 pt-2 dark:border-gray-800">
+                  <p className="font-semibold text-gray-700 dark:text-gray-200">
+                    Historical Risk Trend ({assessmentHistory.length})
+                  </p>
+                  {assessmentHistory.length === 0 ? (
+                    <p className="mt-1 text-gray-500">
+                      Save a reassessment to start tracking score changes over time.
+                    </p>
+                  ) : (
+                    <div className="mt-1.5 space-y-1">
+                      {assessmentHistory.slice(0, 5).map((h, i) => {
+                        const prev = assessmentHistory[i + 1]
+                        const delta = prev ? h.riskScore - prev.riskScore : 0
+                        return (
+                          <div key={h.id} className="flex items-center justify-between rounded bg-gray-50 px-2 py-1 dark:bg-gray-800/60">
+                            <span className="font-medium">{h.riskScore}/100 ({h.riskLevel})</span>
+                            {prev && (
+                              <span className={`inline-flex items-center gap-0.5 text-[11px] font-medium ${delta > 0 ? 'text-red-600' : delta < 0 ? 'text-emerald-600' : 'text-gray-500'}`}>
+                                {delta > 0 ? <TrendingUp className="h-3 w-3" /> : delta < 0 ? <TrendingDown className="h-3 w-3" /> : null}
+                                {delta > 0 ? `+${delta}` : delta}
+                              </span>
+                            )}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
           </div>
